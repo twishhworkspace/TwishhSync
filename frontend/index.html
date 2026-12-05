@@ -19,6 +19,17 @@
             document.documentElement.classList.add('dark');
           }
         } catch (e) {}
+        window.__twishhPWA = window.__twishhPWA || { prompt: null, installed: false };
+        window.addEventListener('beforeinstallprompt', function (e) {
+          e.preventDefault();
+          window.__twishhPWA.prompt = e;
+          window.dispatchEvent(new CustomEvent('twishh-pwa-update'));
+        });
+        window.addEventListener('appinstalled', function () {
+          window.__twishhPWA.prompt = null;
+          window.__twishhPWA.installed = true;
+          window.dispatchEvent(new CustomEvent('twishh-pwa-update'));
+        });
       })();
     </script>
     
@@ -42,7 +53,7 @@
     <meta property="twitter:description" content="Secure, biometric-powered attendance and employee management. Experience the future of workspace synchronization.">
     <meta property="twitter:image" content="https://attendance-system-gamma-ecru.vercel.app/logo.png">
 
-    <link rel="apple-touch-icon" href="/logo.png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   </head>
   <body>

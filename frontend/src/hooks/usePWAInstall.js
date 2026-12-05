@@ -1,59 +1,81 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 
+const checkStandalone = () =>
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true);
+
+// Early module-level listener in case index.html hasn't captured it yet
+if (typeof window !== 'undefined') {
+    window.__twishhPWA = window.__twishhPWA || { prompt: null, installed: false };
+    if (!window.__twishhPWAInit) {
+        window.__twishhPWAInit = true;
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            window.__twishhPWA.prompt = e;
+            window.dispatchEvent(new CustomEvent('twishh-pwa-update'));
+        });
+        window.addEventListener('appinstalled', () => {
+            window.__twishhPWA.prompt = null;
+            window.__twishhPWA.installed = true;
+            window.dispatchEvent(new CustomEvent('twishh-pwa-update'));
+        });
+    }
+}
+
+/**
+ * Shared PWA installation hook backed by an eager global `beforeinstallprompt` store
+ * so prompts captured before lazy views mount are never lost.
+ */
 export const usePWAInstall = () => {
-    const [deferredPrompt, setDeferredPrompt] = useState(null);
-    const [isInstallable, setIsInstallable] = useState(false);
+    const [deferredPrompt, setDeferredPrompt] = useState(() =>
+        typeof window !== 'undefined' ? window.__twishhPWA?.prompt || null : null
+    );
+    const [isStandalone, setIsStandalone] = useState(() => checkStandalone());
+    const [isInstalled, setIsInstalled] = useState(() =>
+        typeof window !== 'undefined' ? Boolean(window.__twishhPWA?.installed) : false
+    );
 
     useEffect(() => {
-        const handleBeforeInstallPrompt = (e) => {
-            console.log('✅ [PWA] beforeinstallprompt event fired!');
-            e.preventDefault();
-            setDeferredPrompt(e);
-            setIsInstallable(true);
+        const sync = () => {
+            setDeferredPrompt(window.__twishhPWA?.prompt || null);
+            setIsInstalled(Boolean(window.__twishhPWA?.installed));
+            setIsStandalone(checkStandalone());
         };
 
-        const handleAppInstalled = () => {
-            console.log('🎉 [PWA] App successfully installed!');
-            setIsInstallable(false);
-            setDeferredPrompt(null);
-        };
+        sync();
+        window.addEventListener('twishh-pwa-update', sync);
 
-        window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-        window.addEventListener('appinstalled', handleAppInstalled);
-
-        // Check if app is already installed
-        const isStandalone = window.matchMedia('(display-mode: standalone)').matches;
-        console.log('[PWA] Environment Audit - Standalone:', isStandalone);
-        console.log('[PWA] Navigator protocol:', navigator.serviceWorker ? 'SW_SUPPORTED' : 'SW_NOT_SUPPORTED');
-        
-        if (isStandalone) {
-            console.log('ℹ️ [PWA] App is already running in standalone mode.');
-            setIsInstallable(false);
-        }
+        const mq = window.matchMedia('(display-mode: standalone)');
+        mq.addEventListener?.('change', sync);
 
         return () => {
-            window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-            window.removeEventListener('appinstalled', handleAppInstalled);
+            window.removeEventListener('twishh-pwa-update', sync);
+            mq.removeEventListener?.('change', sync);
         };
     }, []);
 
-    const installPWA = async () => {
-        if (!deferredPrompt) {
-            console.warn('[PWA] No deferred prompt available.');
-            return;
+    const isInstallable = Boolean(deferredPrompt) && !isStandalone && !isInstalled;
+
+    const installPWA = useCallback(async () => {
+        const promptEvent = window.__twishhPWA?.prompt || deferredPrompt;
+        if (!promptEvent) {
+            return { ok: false, reason: 'no-prompt' };
         }
 
-        // Show the prompt
-        deferredPrompt.prompt();
+        try {
+            await promptEvent.prompt();
+            const choice = await promptEvent.userChoice;
+            window.__twishhPWA.prompt = null;
+            if (choice?.outcome === 'accepted') {
+                window.__twishhPWA.installed = true;
+            }
+            window.dispatchEvent(new CustomEvent('twishh-pwa-update'));
+            return { ok: true, outcome: choice?.outcome || 'dismissed' };
+        } catch (err) {
+            console.error('[PWA] Install prompt failed:', err);
+            return { ok: false, reason: 'error', error: err };
+        }
+    }, [deferredPrompt]);
 
-        // Wait for the user to respond to the prompt
-        const { outcome } = await deferredPrompt.userChoice;
-        console.log(`[PWA] User Response: ${outcome}`);
-
-        // We've used the prompt, and can't use it again, throw it away
-        setDeferredPrompt(null);
-        setIsInstallable(false);
-    };
-
-    return { isInstallable, installPWA };
+    return { isInstallable, isStandalone, isInstalled, installPWA };
 };

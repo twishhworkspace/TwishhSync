@@ -26,16 +26,18 @@ import {
     Lock,
 } from 'lucide-react';
 import AmbientBackground from '../components/AmbientBackground';
+import PWAInstallModal from '../components/PWAInstallModal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useToast } from '../context/ToastContext';
 import { useTheme } from '../context/ThemeContext';
 import { Button, Modal } from '../components/ui';
 
 const LandingView = ({ onLogin, onSignup }) => {
-    const { isInstallable, installPWA } = usePWAInstall();
+    const { isInstallable, isStandalone: pwaStandalone, installPWA } = usePWAInstall();
     const isStandalone =
-        typeof window !== 'undefined' &&
-        (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true);
+        pwaStandalone ||
+        (typeof window !== 'undefined' &&
+            (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true));
     const { showToast } = useToast();
     const { isDark, toggleTheme } = useTheme();
 
@@ -47,7 +49,7 @@ const LandingView = ({ onLogin, onSignup }) => {
 
     // Sandbox and ROI States
     const [numEmployees, setNumEmployees] = useState(50);
-    const [hourlyWage, setHourlyWage] = useState(35);
+    const [hourlyWage, setHourlyWage] = useState(250);
     const [nodeLocation, setNodeLocation] = useState({ x: 180, y: 150 });
 
     const cx = 150;
@@ -71,22 +73,16 @@ const LandingView = ({ onLogin, onSignup }) => {
         if (el) el.scrollIntoView({ behavior: 'smooth' });
     };
 
-    const handleDirectInstall = () => {
+    const handleDirectInstall = async () => {
         if (isInstallable) {
-            installPWA();
-        } else {
-            const ua = typeof window !== 'undefined' ? window.navigator.userAgent.toLowerCase() : '';
-            const isIOS = /ipad|iphone|ipod/.test(ua) && !window.MSStream;
-            const isAndroid = /android/.test(ua);
-
-            if (isIOS) {
-                showToast("Safari iOS: Tap Share and select 'Add to Home Screen' to install.", 'info');
-            } else if (isAndroid) {
-                showToast("Android: Tap the browser menu and select 'Install app'.", 'info');
-            } else {
-                showToast("Desktop: Click the Install icon in your browser's address bar.", 'info');
+            const res = await installPWA();
+            if (res?.ok && res.outcome === 'accepted') {
+                showToast('TwishhSync app installation started!', 'success');
+                return;
             }
+            if (res?.ok) return;
         }
+        setShowInstallGuide(true);
     };
 
     const featureTabs = [
@@ -156,8 +152,8 @@ const LandingView = ({ onLogin, onSignup }) => {
         <div className="w-full min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col font-sans overflow-x-hidden relative">
             <AmbientBackground />
 
-            {/* Sticky Glass Navbar */}
-            <nav className="sticky top-0 left-0 w-full bg-white/85 dark:bg-slate-950/85 backdrop-blur-lg border-b border-slate-200/80 dark:border-white/[0.08] z-[100]">
+            {/* Fixed Glass Navbar */}
+            <nav className="fixed top-0 inset-x-0 w-full bg-white/90 dark:bg-slate-950/90 backdrop-blur-lg border-b border-slate-200/80 dark:border-white/[0.08] z-[100] shadow-sm">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
                     <button
                         type="button"
@@ -330,7 +326,7 @@ const LandingView = ({ onLogin, onSignup }) => {
             </nav>
 
             {/* Hero + Quick Start Provisioning */}
-            <section className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-12 pb-16 lg:pt-20 lg:pb-24">
+            <section className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-28 pb-16 lg:pt-32 lg:pb-24">
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
                     <motion.div
                         initial={{ opacity: 0, y: 20 }}
@@ -375,7 +371,7 @@ const LandingView = ({ onLogin, onSignup }) => {
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.55, delay: 0.1 }}
-                        className="lg:col-span-6"
+                        className="lg:col-span-6 scroll-mt-24"
                     >
                         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-3xl shadow-xl overflow-hidden">
                             <div className="h-1.5 w-full bg-gradient-to-r from-indigo-600 via-violet-500 to-emerald-500" />
@@ -701,13 +697,14 @@ const LandingView = ({ onLogin, onSignup }) => {
                                     <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
                                         <span>Average Hourly Cost</span>
                                         <span className="text-indigo-600 dark:text-indigo-400 font-bold tabular-nums">
-                                            ${hourlyWage}/hr
+                                            ₹{hourlyWage.toLocaleString('en-IN')}/hr
                                         </span>
                                     </div>
                                     <input
                                         type="range"
-                                        min="10"
-                                        max="120"
+                                        min="100"
+                                        max="2000"
+                                        step="50"
                                         value={hourlyWage}
                                         onChange={(e) => setHourlyWage(parseInt(e.target.value, 10))}
                                         className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-600"
@@ -731,7 +728,7 @@ const LandingView = ({ onLogin, onSignup }) => {
                                         Leakage Prevented / Wk
                                     </p>
                                     <p className="mt-1 text-2xl font-bold font-display text-slate-900 dark:text-white tabular-nums">
-                                        ${buddyPunchingLeakageStopped.toLocaleString()}
+                                        ₹{buddyPunchingLeakageStopped.toLocaleString('en-IN')}
                                     </p>
                                 </div>
                             </div>
@@ -741,7 +738,7 @@ const LandingView = ({ onLogin, onSignup }) => {
                                     Estimated Annual Return
                                 </p>
                                 <p className="mt-1 text-3xl font-extrabold font-display text-indigo-700 dark:text-indigo-300 tabular-nums">
-                                    ${totalAnnualReturn.toLocaleString()}{' '}
+                                    ₹{totalAnnualReturn.toLocaleString('en-IN')}{' '}
                                     <span className="text-sm font-medium text-indigo-600/80 dark:text-indigo-300/80">
                                         / yr
                                     </span>
@@ -813,7 +810,7 @@ const LandingView = ({ onLogin, onSignup }) => {
             </section>
 
             {/* Feature Showcase Tabs */}
-            <section id="features-section" className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14">
+            <section id="features-section" className="scroll-mt-20 relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14">
                 <div className="bg-slate-900 dark:bg-slate-900/90 border border-slate-800 dark:border-white/10 rounded-3xl p-6 sm:p-10 text-white shadow-xl">
                     <div className="text-center max-w-2xl mx-auto mb-8">
                         <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">
@@ -887,7 +884,7 @@ const LandingView = ({ onLogin, onSignup }) => {
             </section>
 
             {/* Solutions Across Industries */}
-            <section id="solutions-section" className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14">
+            <section id="solutions-section" className="scroll-mt-20 relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14">
                 <div className="text-center max-w-2xl mx-auto mb-10">
                     <h2 className="text-3xl sm:text-4xl font-extrabold font-display text-slate-900 dark:text-white">
                         Tailored across industries
@@ -1060,42 +1057,12 @@ const LandingView = ({ onLogin, onSignup }) => {
             </footer>
 
             {/* Install App Modal */}
-            <Modal
+            <PWAInstallModal
                 open={showInstallGuide}
                 onClose={() => setShowInstallGuide(false)}
-                title="Install TwishhSync App"
-                subtitle="Add TwishhSync to your home screen for quick check-ins"
-                size="sm"
-                footer={
-                    <>
-                        {isInstallable && (
-                            <Button
-                                onClick={() => {
-                                    installPWA();
-                                    setShowInstallGuide(false);
-                                }}
-                            >
-                                Install Now
-                            </Button>
-                        )}
-                        <Button variant="secondary" onClick={() => setShowInstallGuide(false)}>
-                            Close
-                        </Button>
-                    </>
-                }
-            >
-                <div className="space-y-3 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-white/10">
-                        <strong className="text-slate-900 dark:text-white">iOS (Safari):</strong> Tap the Share button and select <em>Add to Home Screen</em>.
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-white/10">
-                        <strong className="text-slate-900 dark:text-white">Android (Chrome):</strong> Open the browser menu and tap <em>Install app</em>.
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-white/10">
-                        <strong className="text-slate-900 dark:text-white">Desktop:</strong> Click the install icon in your browser&apos;s address bar.
-                    </div>
-                </div>
-            </Modal>
+                isInstallable={isInstallable}
+                onInstall={installPWA}
+            />
 
             {/* Informational Modal */}
             <Modal
