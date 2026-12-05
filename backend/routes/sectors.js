@@ -10,8 +10,8 @@ router.use(authenticateToken);
 router.get('/', getSectors);
 
 // POST, PUT and DELETE require admin privileges
-router.post('/', authorizeRoles('ADMIN', 'COMPANY_ADMIN'), createSector);
-router.put('/:id', authorizeRoles('ADMIN', 'COMPANY_ADMIN'), updateSector);
-router.delete('/:id', authorizeRoles('ADMIN', 'COMPANY_ADMIN'), deleteSector);
+router.post('/', authorizeRoles('ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN'), createSector);
+router.put('/:id', authorizeRoles('ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN'), updateSector);
+router.delete('/:id', authorizeRoles('ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN'), deleteSector);
 
 module.exports = router;

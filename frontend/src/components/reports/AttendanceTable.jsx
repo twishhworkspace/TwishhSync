@@ -1,7 +1,8 @@
 import React from 'react';
+import { Edit2 } from 'lucide-react';
 import Skeleton from '../Skeleton';
 
-const AttendanceTable = ({ loading, filtered, selectedUser, resolveLoc, offices }) => {
+const AttendanceTable = ({ loading, filtered, selectedUser, resolveLoc, offices, onEditLog }) => {
     return (
         <div className="table-scroll-shield">
             <table className="w-full">
@@ -118,6 +119,7 @@ const AttendanceTable = ({ loading, filtered, selectedUser, resolveLoc, offices 
                                         </>
                                     )}
                                     <td className="text-right pr-8">
+                                        <div className="flex items-center justify-end gap-2">
                                         {(() => {
                                             const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                                             const isWeeklyOff = l.status === 'WEEKLY_OFF' || (l.status === 'ABSENT' && l.user?.weeklyOff && days[new Date(l.date || l.checkIn).getDay()] === l.user.weeklyOff);
@@ -132,6 +134,17 @@ const AttendanceTable = ({ loading, filtered, selectedUser, resolveLoc, offices 
                                             
                                             return <span className={`status-pill ${statusStyles}`}>{statusText}</span>;
                                         })()}
+                                        {onEditLog && !l.isVirtual && l.id && (
+                                            <button
+                                                type="button"
+                                                onClick={() => onEditLog(l)}
+                                                className="p-1.5 rounded-lg bg-white/5 hover:bg-violet-600/20 text-slate-400 hover:text-violet-300 border border-white/10 transition-colors"
+                                                title="Edit Attendance Log"
+                                            >
+                                                <Edit2 size={12} />
+                                            </button>
+                                        )}
+                                        </div>
                                     </td>
                                 </tr>
                             );

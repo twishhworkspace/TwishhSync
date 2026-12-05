@@ -2,6 +2,8 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 
+const safeStatus = (l) => (l.isVirtual ? (l.status || 'ABSENT') : (l.status || 'PRESENT'));
+
 // Robust YYYY-MM-DD formatter to avoid timezone shift issues (Bug Fix for Holidays)
 const formatYMD = (d) => {
     if (!d) return null;
@@ -127,7 +129,7 @@ export const exportToExcel = ({
                     const d = String(curr.getDate()).padStart(2, '0');
                     const isoD = `${y}-${m}-${d}`;
 
-                    const isH = holidays.includes(isoD) || notices.some(n => n.type === 'HOLIDAY' && n.scheduledDate && new Date(n.scheduledDate).toISOString().split('T')[0] === isoD);
+                    const isH = holidays.includes(isoD) || notices.some(n => n.type === 'HOLIDAY' && n.scheduledDate && formatYMD(n.scheduledDate) === isoD);
                     const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][curr.getDay()];
                     const isW = (emp.weeklyOff || 'Sunday').toLowerCase() === dayName.toLowerCase();
 
@@ -169,7 +171,7 @@ export const exportToExcel = ({
                 Status: statusText,
                 Duration: l.checkIn && l.checkOut && !l.isAutoCheckout ? ((new Date(l.checkOut) - new Date(l.checkIn)) / 3600000).toFixed(2) + ' hrs' : '--',
                 Location: resolveLoc(l, offices),
-                Notes: l.isVirtual ? 'Auto Checked Out' : (l.isAutoCheckout ? 'Auto checked out' : (l.notes || ''))
+                Notes: l.isVirtual ? (statusText === 'ABSENT' ? 'Absent / No Check-In' : statusText) : (l.isAutoCheckout ? 'Auto checked out' : (l.notes || ''))
             }
         });
 
@@ -253,7 +255,9 @@ export const exportToPDF = ({
         const userLogs = selectedUser ? logs.filter(l => String(l.userId) === String(selectedUser)) : logs;
 
         let end = new Date();
-        if (range === 'all' && userLogs.length > 0) {
+        if (range === 'today') {
+            start = end = new Date();
+        } else if (range === 'all' && userLogs.length > 0) {
             let minT = new Date(userLogs[0].date || userLogs[0].checkIn).getTime();
             userLogs.forEach(l => {
                 const t = new Date(l.date || l.checkIn).getTime();
@@ -346,7 +350,7 @@ export const exportToPDF = ({
                     const d = String(curr.getDate()).padStart(2, '0');
                     const isoD = `${y}-${m}-${d}`;
 
-                    const isH = holidays.includes(isoD) || notices.some(n => n.scheduledDate && new Date(n.scheduledDate).toISOString().split('T')[0] === isoD);
+                    const isH = holidays.includes(isoD) || notices.some(n => n.scheduledDate && formatYMD(n.scheduledDate) === isoD);
                     const dayName = daysArr[curr.getDay()];
                     const isW = (emp.weeklyOff || 'Sunday').toLowerCase() === dayName.toLowerCase();
 
@@ -372,7 +376,7 @@ export const exportToPDF = ({
             const isH = holidays.includes(isoD) || notices.some(n => n.scheduledDate && formatYMD(n.scheduledDate) === isoD);
             const isW = (l.user?.weeklyOff || 'Sunday').toLowerCase() === dayName.toLowerCase();
 
-            let status = l.status || 'ABSENT';
+            let status = safeStatus(l);
             if (!l.checkIn) status = isH ? 'HOLIDAY' : (isW ? 'WEEKLY OFF' : 'ABSENT');
 
             return { ...l, calculatedStatus: status, formattedDate: lDate.toLocaleDateString('en-GB') };
@@ -381,8 +385,9 @@ export const exportToPDF = ({
         const tableData = enrichedLogs.map(l => {
             return [
                 l.formattedDate,
-                l.checkIn ? new Date(l.checkIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '---',
-                l.checkOut && !l.isAutoCheckout ? new Date(l.checkOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '---',
+                ...(selectedUser ? [] : [l.user?.name || 'N/A']),
+                l.checkIn ? new Date(l.checkIn).toLocaleTimeString() : '---',
+                l.checkOut && !l.isAutoCheckout ? new Date(l.checkOut).toLocaleTimeString() : '---',
                 { content: l.calculatedStatus, styles: { textColor: l.calculatedStatus === 'PRESENT' ? [34, 197, 94] : (l.calculatedStatus === 'ABSENT' ? [239, 68, 68] : (l.calculatedStatus === 'LATE' ? [245, 158, 11] : [124, 58, 237])) } },
                 l.checkIn && l.checkOut && !l.isAutoCheckout ? ((new Date(l.checkOut) - new Date(l.checkIn)) / 3600000).toFixed(2) : '--'
             ];
@@ -430,7 +435,7 @@ export const exportToPDF = ({
 
         autoTable(doc, {
             startY: !selectedUser ? 20 : 50,
-            head: [['Date', 'Check-In', 'Check-Out', 'Status', 'Work Hrs']],
+            head: [selectedUser ? ['Date', 'Check-In', 'Check-Out', 'Status', 'Work Hrs'] : ['Date', 'Employee Name', 'Check-In', 'Check-Out', 'Status', 'Work Hrs']],
             body: tableData,
             headStyles: { fillColor: [124, 58, 237], textColor: 255, fontStyle: 'bold' },
             alternateRowStyles: { fillColor: [245, 245, 255] }

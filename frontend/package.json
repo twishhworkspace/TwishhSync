@@ -12,7 +12,6 @@
   "dependencies": {
     "@simplewebauthn/browser": "^13.1.2",
     "axios": "^1.14.0",
-    "face-api.js": "^0.22.2",
     "framer-motion": "^12.38.0",
     "idb": "^8.0.3",
     "jspdf": "^4.2.1",
@@ -24,8 +23,6 @@
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-leaflet": "^5.0.0",
-    "react-router-dom": "^7.14.0",
-    "recharts": "^3.8.1",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

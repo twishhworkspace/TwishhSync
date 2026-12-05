@@ -1,9 +1,9 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { MapContainer, TileLayer, Circle, useMap, useMapEvents, Marker } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet.heat';
 import axios from '../api/axios';
-import { Map as MapIcon, Calendar, Activity, Info, Target, Plus, Trash2, MoreVertical, X, MapPin } from 'lucide-react';
+import { Map as MapIcon, Activity, Target, Edit2, Trash2, MoreVertical, X, MapPin } from 'lucide-react';
 import Skeleton from '../components/Skeleton';
 import { useToast } from '../context/ToastContext';
 
@@ -49,7 +49,9 @@ const HeatmapLayer = ({ points }) => {
             if (bounds.isValid()) {
                 map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
             }
-        } catch (e) {}
+        } catch (err) {
+            console.warn('Heatmap bounds skipped:', err);
+        }
     }
   }, [points, map]);
 
@@ -81,6 +83,8 @@ const SpatialIntelView = () => {
   const [loading, setLoading] = useState(true);
   const [offices, setOffices] = useState([]);
   const [showModal, setShowModal] = useState(false);
+  const [editingOffice, setEditingOffice] = useState(null);
+  const [confirmDeleteOffice, setConfirmDeleteOffice] = useState(null);
   const [activeMenu, setActiveMenu] = useState(null);
   const { showToast } = useToast();
 
@@ -88,11 +92,14 @@ const SpatialIntelView = () => {
   const [radiusInput, setRadiusInput] = useState(100);
 
   useEffect(() => {
-    if (showModal) {
+    if (showModal && editingOffice) {
+      setCoordsInput(editingOffice.location || '');
+      setRadiusInput(editingOffice.radius || 100);
+    } else if (showModal) {
       setCoordsInput('');
       setRadiusInput(100);
     }
-  }, [showModal]);
+  }, [showModal, editingOffice]);
 
   const defaultCenter = useMemo(() => {
     if (offices.length > 0 && offices[0].location) {
@@ -113,7 +120,7 @@ const SpatialIntelView = () => {
     return null;
   }, [coordsInput]);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     try {
       const [res, officeRes] = await Promise.all([
@@ -124,24 +131,24 @@ const SpatialIntelView = () => {
       setOffices(officeRes.data);
     } catch (err) {
       console.error('Map Data Error:', err);
+      showToast(err.response?.data?.error || "Failed to load spatial data.", "error");
     } finally {
       setLoading(false);
     }
-  };
+  }, [range, showToast]);
 
   useEffect(() => {
     fetchData();
-  }, [range]);
+  }, [fetchData]);
 
   const handleDelete = async (id) => {
-    if (window.confirm("Permanently delete this office? Location verification for this area will be disabled.")) {
-        try { 
-            await axios.delete(`admin/offices/${id}`); 
-            showToast("Office location deleted.", "success");
-            fetchData(); 
-        } catch(e) { 
-            showToast(e.response?.data?.error || "Unable to delete office.", "error");
-        }
+    try { 
+        await axios.delete(`admin/offices/${id}`); 
+        showToast("Office location deleted.", "success");
+        setConfirmDeleteOffice(null);
+        fetchData(); 
+    } catch(e) { 
+        showToast(e.response?.data?.error || "Unable to delete office.", "error");
     }
   };
 
@@ -168,13 +175,13 @@ const SpatialIntelView = () => {
                     </button>
                 ))}
             </div>
-            <button onClick={() => setShowModal(true)} className="btn-primary px-8 h-12 text-[10px] uppercase font-black tracking-widest italic shadow-lg shadow-violet-900/20">Add New Office</button>
+            <button onClick={() => { setEditingOffice(null); setShowModal(true); }} className="btn-primary px-8 h-12 text-[10px] uppercase font-black tracking-widest italic shadow-lg shadow-violet-900/20">Add New Office</button>
         </div>
       </div>
 
-      <div className="flex-1 flex flex-col gap-8 min-h-0 overflow-hidden">
+      <div className="flex-1 flex flex-col gap-8 min-h-0 overflow-y-auto custom-scrollbar">
         {/* Top Section: Live Map & Insights */}
-        <div className="h-[45%] flex gap-8 shrink-0">
+        <div className="min-h-[300px] lg:h-[45%] flex flex-col lg:flex-row gap-8 shrink-0">
             <div className="flex-1 glass-panel p-2 relative overflow-hidden group border-white/5 bg-slate-950/40">
                 <div className="absolute inset-0 z-0">
                     {loading ? (
@@ -241,7 +248,7 @@ const SpatialIntelView = () => {
                 </div>
             </div>
 
-            <div className="w-80 flex flex-col gap-6">
+            <div className="w-full lg:w-80 flex flex-col gap-6">
                 <div className="glass-panel p-6 flex-1 flex flex-col justify-center">
                     <h3 className="italic font-black uppercase text-[11px] mb-6 flex items-center gap-2 text-white">
                         <Target size={14} className="text-violet-500" /> Infrastructure
@@ -307,7 +314,10 @@ const SpatialIntelView = () => {
                                         <>
                                             <div className="fixed inset-0 z-40" onClick={() => setActiveMenu(null)}></div>
                                             <div className="absolute right-10 top-10 w-48 bg-[#0a0a0a] border border-white/10 rounded-2xl shadow-2xl z-50 py-2 animate-in zoom-in-95 duration-200">
-                                                <button onClick={() => { handleDelete(o.id); setActiveMenu(null); }} className="w-full text-left px-6 py-3 text-[10px] font-black text-rose-500 hover:bg-rose-500/10 flex items-center gap-3 uppercase">
+                                                <button onClick={() => { setEditingOffice(o); setShowModal(true); setActiveMenu(null); }} className="w-full text-left px-6 py-3 text-[10px] font-black text-white hover:bg-white/5 flex items-center gap-3 uppercase border-b border-white/5">
+                                                    <Edit2 size={14} className="text-violet-400" /> Edit Geofence
+                                                </button>
+                                                <button onClick={() => { setConfirmDeleteOffice(o); setActiveMenu(null); }} className="w-full text-left px-6 py-3 text-[10px] font-black text-rose-500 hover:bg-rose-500/10 flex items-center gap-3 uppercase">
                                                     <Trash2 size={14} /> Delete Geofence
                                                 </button>
                                             </div>
@@ -325,29 +335,38 @@ const SpatialIntelView = () => {
       {showModal && (
         <div className="modal-overlay">
             <div className="modal-content w-[480px] glass-panel border-white/10">
-                <button className="close-btn" onClick={() => setShowModal(false)}><X size={18} /></button>
-                <h3 className="italic font-black uppercase mb-8 text-xl tracking-tight text-white">Provision New Geofence</h3>
-                <form onSubmit={async (e)=>{ 
+                <button className="close-btn" onClick={() => { setShowModal(false); setEditingOffice(null); }}><X size={18} /></button>
+                <h3 className="italic font-black uppercase mb-8 text-xl tracking-tight text-white">
+                    {editingOffice ? 'Update Geofence' : 'Provision New Geofence'}
+                </h3>
+                <form key={editingOffice?.id || 'new'} onSubmit={async (e)=>{ 
                     e.preventDefault(); 
                     try {
                         const formData = new FormData(e.target);
-                        await axios.post('admin/offices', { 
+                        const payload = { 
                             name: formData.get('n'), 
                             address: formData.get('a'), 
                             location: coordsInput, 
                             radius: Number(radiusInput),
                             startTime: formData.get('st'),
                             endTime: formData.get('et')
-                        }); 
-                        showToast("Infrastructure updated.", "success");
-                        setShowModal(false); 
+                        };
+                        if (editingOffice) {
+                            await axios.put(`admin/offices/${editingOffice.id}`, payload);
+                            showToast("Geofence updated.", "success");
+                        } else {
+                            await axios.post('admin/offices', payload);
+                            showToast("Infrastructure updated.", "success");
+                        }
+                        setShowModal(false);
+                        setEditingOffice(null);
                         fetchData(); 
                     } catch(err) { 
-                        showToast(err.response?.data?.error || "Provisioning failure.", "error");
+                        showToast(err.response?.data?.error || "Operation failed.", "error");
                     }
                 }} className="space-y-6">
-                    <div><label className="label-proto">Geofence Label</label><input name="n" placeholder="E.g. Primary Hub" required className="bg-white/5 border-white/10 text-white" /></div>
-                    <div><label className="label-proto">Street Address</label><input name="a" placeholder="Full verification address" required className="bg-white/5 border-white/10 text-white" /></div>
+                    <div><label className="label-proto">Geofence Label</label><input name="n" defaultValue={editingOffice?.name || ''} placeholder="E.g. Primary Hub" required className="bg-white/5 border-white/10 text-white" /></div>
+                    <div><label className="label-proto">Street Address</label><input name="a" defaultValue={editingOffice?.address || ''} placeholder="Full verification address" required className="bg-white/5 border-white/10 text-white" /></div>
                     <div>
                         <label className="label-proto">GPS Target (Lat, Lng)</label>
                         <input 
@@ -413,15 +432,44 @@ const SpatialIntelView = () => {
                     <div className="flex gap-4">
                         <div className="flex-1">
                             <label className="label-proto">Operational Start</label>
-                            <input name="st" type="time" defaultValue="08:00" required className="w-full bg-white/5 border-white/10 text-white" />
+                            <input name="st" type="time" defaultValue={editingOffice?.startTime || "08:00"} required className="w-full bg-white/5 border-white/10 text-white" />
                         </div>
                         <div className="flex-1">
                             <label className="label-proto">Operational End</label>
-                            <input name="et" type="time" defaultValue="20:00" required className="w-full bg-white/5 border-white/10 text-white" />
+                            <input name="et" type="time" defaultValue={editingOffice?.endTime || "20:00"} required className="w-full bg-white/5 border-white/10 text-white" />
                         </div>
                     </div>
-                    <button className="btn-primary mt-8 w-full h-14 font-black italic tracking-widest shadow-lg shadow-violet-900/20">INITIALIZE GEOFENCE</button>
+                    <button className="btn-primary mt-8 w-full h-14 font-black italic tracking-widest shadow-lg shadow-violet-900/20">
+                        {editingOffice ? 'SAVE GEOFENCE CHANGES' : 'INITIALIZE GEOFENCE'}
+                    </button>
                 </form>
+            </div>
+        </div>
+      )}
+
+      {confirmDeleteOffice && (
+        <div className="modal-overlay z-[2000]">
+            <div className="modal-content w-[420px] text-center glass-panel border-rose-500/20">
+                <h3 className="italic font-black text-xl uppercase text-white mb-3">Delete Office Geofence?</h3>
+                <p className="text-[11px] font-bold text-slate-400 leading-relaxed mb-8">
+                    Permanently delete <span className="text-white">{confirmDeleteOffice.name}</span>? Location verification for this area will be disabled.
+                </p>
+                <div className="flex gap-4">
+                    <button
+                        type="button"
+                        onClick={() => setConfirmDeleteOffice(null)}
+                        className="flex-1 py-3 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => handleDelete(confirmDeleteOffice.id)}
+                        className="flex-1 py-3 bg-rose-600 hover:bg-rose-500 rounded-xl text-[10px] font-black uppercase tracking-widest text-white"
+                    >
+                        Delete Office
+                    </button>
+                </div>
             </div>
         </div>
       )}

@@ -8,7 +8,7 @@
     "prisma:generate": "npx prisma@5.22.0 generate --schema=database/schema.prisma",
     "start:server": "npm start --prefix backend",
     "start:client": "npm run dev --prefix frontend",
-    "clean": "rimraf frontend/dist backend/dist"
+    "clean": "rimraf frontend/dist frontend/dev-dist backend/dist"
   },
   "devDependencies": {
     "@prisma/client": "^5.22.0",

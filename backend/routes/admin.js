@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-console.log("[MOUNT] ADMIN ROUTES INITIALIZING...");
 const {
   getAttendanceSummary,
   getAllAttendance,
@@ -16,11 +15,16 @@ const {
   getSpatialDensity,
   resetStrikes,
   resetEmployeePassword,
+  resetEmployeeDevice,
+  toggleEmployeeActive,
+  bulkImportEmployees,
+  adjustAttendanceLog,
   getStatusEmployees
 } = require('../controllers/adminController');
 const { getPendingRequests, processRequest } = require('../controllers/outLocationController');
 const { getOffices, addOffice, deleteOffice, updateOffice } = require('../controllers/officeController');
 const { getAllLeaveRequests, processLeaveRequest } = require('../controllers/leaveController');
+const { getAllRegularizations, processRegularization } = require('../controllers/regularizationController');
 const { adminActionLimiter } = require('../middleware/rateLimiters');
 const { authenticateToken, authorizeRoles } = require('../middleware/auth');
 
@@ -33,11 +37,16 @@ router.use(adminActionLimiter);
 
 router.get('/summary', getAttendanceSummary);
 router.get('/logs', getAllAttendance);
+router.post('/logs/manual', adjustAttendanceLog);
+router.put('/logs/:id', adjustAttendanceLog);
 router.post('/employees', addEmployee);
+router.post('/employees/bulk', bulkImportEmployees);
 router.get('/employees', getEmployees);
 router.put('/employees/:id', updateEmployee);
 router.delete('/employees/:id', deleteEmployee);
 router.post('/employees/:id/reset-password', resetEmployeePassword);
+router.post('/employees/:id/reset-device', resetEmployeeDevice);
+router.post('/employees/:id/toggle-active', toggleEmployeeActive);
 router.post('/employees/:id/reset-strikes', resetStrikes);
 router.get('/analytics', getAnalytics);
 router.get('/status-employees/:status', getStatusEmployees);
@@ -46,6 +55,8 @@ router.get('/requests/out-location', getPendingRequests);
 router.post('/requests/out-location/:id/process', processRequest);
 router.get('/requests/leave', getAllLeaveRequests);
 router.post('/requests/leave/:id/process', processLeaveRequest);
+router.get('/requests/regularization', getAllRegularizations);
+router.post('/requests/regularization/:id/process', processRegularization);
 router.use('/sectors', require('./sectors'));
 
 router.get('/offices', getOffices);

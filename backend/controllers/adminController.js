@@ -1,37 +1,53 @@
 const xss = require('xss');
 const bcrypt = require('bcryptjs');
 const prisma = require('../db');
-const { runMaintenanceCycle } = require('../services/maintenanceService');
+const { logAction } = require('../utils/logger');
+const {
+  getAttendanceDayStart,
+  getAttendanceDayEnd,
+  getISTDate,
+  formatISTDisplayDate,
+  formatISTTime
+} = require('../utils/timezone');
+
+function resolveCompanyScope(req) {
+  if (req.user.companyId) return req.user.companyId;
+  if (req.user.role === 'SUPER_ADMIN' && req.query?.companyId) return req.query.companyId;
+  return null;
+}
+
+function getUserBestStatusMap(records) {
+  const best = {};
+  records.forEach((a) => {
+    const prev = best[a.userId];
+    if (!prev || (a.status === 'PRESENT' && prev !== 'PRESENT')) {
+      best[a.userId] = a.status;
+    }
+  });
+  return best;
+}
 
 const getAttendanceSummary = async (req, res) => {
   try {
-    const companyId = req.user.companyId;
-    const totalEmployees = await prisma.user.count({ where: { role: 'EMPLOYEE', companyId } });
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const companyId = resolveCompanyScope(req);
+    const empWhere = companyId ? { role: 'EMPLOYEE', isActive: true, companyId } : { role: 'EMPLOYEE', isActive: true };
+    const totalEmployees = await prisma.user.count({ where: empWhere });
+
+    const todayStart = getAttendanceDayStart(new Date());
+    const attWhere = companyId ? { companyId, checkIn: { gte: todayStart } } : { checkIn: { gte: todayStart } };
 
     const attendancesToday = await prisma.attendance.findMany({
-      where: { companyId, checkIn: { gte: today } },
+      where: attWhere,
       select: { userId: true, status: true }
     });
 
-    const uniqueUserIds = new Set(attendancesToday.map(a => a.userId));
-    const checkedInCount = uniqueUserIds.size;
-    
-    // Group by user to avoid overcounting PRESENT/LATE if they have multiple records
-    const userBestStatus = {};
-    attendancesToday.forEach(a => {
-        if (!userBestStatus[a.userId] || (a.status === 'PRESENT' && userBestStatus[a.userId] !== 'PRESENT')) {
-            userBestStatus[a.userId] = a.status;
-        }
-    });
+    const userBestStatus = getUserBestStatusMap(attendancesToday);
+    const presentCount = Object.values(userBestStatus).filter((s) => s === 'PRESENT' || s === 'LATE').length;
+    const leaveCount = Object.values(userBestStatus).filter((s) => s === 'LEAVE').length;
+    const weeklyOffCount = Object.values(userBestStatus).filter((s) => s === 'WEEKLY_OFF' || s === 'HOLIDAY').length;
+    const actualLateCount = Object.values(userBestStatus).filter((s) => s === 'LATE').length;
 
-    const presentCount = Object.values(userBestStatus).filter(s => s === 'PRESENT' || s === 'LATE').length;
-    const leaveCount = Object.values(userBestStatus).filter(s => s === 'LEAVE').length;
-    const actualLateCount = Object.values(userBestStatus).filter(s => s === 'LATE').length;
-    
-    // Anyone not present and not on leave is absent
-    const absentCount = Math.max(0, totalEmployees - presentCount - leaveCount);
+    const absentCount = Math.max(0, totalEmployees - presentCount - leaveCount - weeklyOffCount);
 
     res.json({
       totalEmployees,
@@ -39,8 +55,10 @@ const getAttendanceSummary = async (req, res) => {
       onLeaveToday: leaveCount,
       lateToday: actualLateCount,
       absentToday: absentCount,
-      activeSectors: await prisma.sector.count({ where: { companyId } }),
-      pendingRequests: await prisma.outLocationRequest.count({ where: { companyId, status: 'PENDING' } }),
+      activeSectors: await prisma.sector.count({ where: companyId ? { companyId } : {} }),
+      pendingRequests: await prisma.outLocationRequest.count({
+        where: { ...(companyId ? { companyId } : {}), status: 'PENDING' }
+      }),
       attendanceRate: totalEmployees > 0 ? Math.round((presentCount / totalEmployees) * 100) : 0
     });
   } catch (err) {
@@ -49,32 +67,34 @@ const getAttendanceSummary = async (req, res) => {
 };
 
 const getAllAttendance = async (req, res) => {
-  const { range, start, end, userId } = req.query;
-  const companyId = req.user.companyId;
+  const { range, start, end, userId, limit } = req.query;
+  const companyId = resolveCompanyScope(req);
+
   try {
     let startDate = null;
-    let endDate = new Date();
+    let endDate = getAttendanceDayEnd(new Date());
+
     if (range === 'today') {
-      startDate = new Date();
-      startDate.setHours(0, 0, 0, 0);
+      startDate = getAttendanceDayStart(new Date());
     } else if (range === 'weekly') {
-      startDate = new Date();
-      startDate.setDate(startDate.getDate() - 7);
+      startDate = new Date(getAttendanceDayStart(new Date()).getTime() - 6 * 24 * 60 * 60 * 1000);
     } else if (range === 'monthly') {
-      startDate = new Date();
-      startDate.setMonth(startDate.getMonth() - 1);
+      startDate = new Date(getAttendanceDayStart(new Date()).getTime() - 29 * 24 * 60 * 60 * 1000);
     } else if (range === 'yearly') {
-      startDate = new Date();
-      startDate.setFullYear(startDate.getFullYear() - 1);
+      startDate = new Date(getAttendanceDayStart(new Date()).getTime() - 365 * 24 * 60 * 60 * 1000);
     } else if (range === 'custom' && start && end) {
-      startDate = new Date(start);
-      endDate = new Date(end);
-      endDate.setHours(23, 59, 59, 999);
+      startDate = getAttendanceDayStart(new Date(`${start}T12:00:00+05:30`));
+      endDate = getAttendanceDayEnd(new Date(`${end}T12:00:00+05:30`));
     }
 
-    const where = req.user.role === 'SUPER_ADMIN' ? {} : { companyId: req.user.companyId };
+    const where = companyId ? { companyId } : {};
     if (userId) where.userId = userId;
-    if (startDate) where.checkIn = { gte: startDate, lte: endDate };
+    if (startDate && !Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime())) {
+      where.checkIn = { gte: startDate, lt: endDate };
+    }
+
+    const parsedLimit = parseInt(limit, 10);
+    const takeCount = !Number.isNaN(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 2000) : range ? 2000 : 100;
 
     const logs = await prisma.attendance.findMany({
       where,
@@ -82,7 +102,7 @@ const getAllAttendance = async (req, res) => {
         user: { select: { name: true, email: true, weeklyOff: true, sector: { select: { name: true } } } }
       },
       orderBy: { checkIn: 'desc' },
-      take: range ? undefined : 100
+      take: takeCount
     });
     res.json(logs);
   } catch (err) {
@@ -91,47 +111,128 @@ const getAllAttendance = async (req, res) => {
 };
 
 const addEmployee = async (req, res) => {
-  const { name, email, password, sectorId, mobileNumber, weeklyOff, expenseEnabled } = req.body;
+  const { name, email, password, sectorId, mobileNumber, weeklyOff } = req.body || {};
   const companyId = req.user.companyId;
+
+  if (!companyId) {
+    return res.status(400).json({ error: 'Company context is required to add employees.' });
+  }
+  const cleanName = name ? xss(String(name).trim()) : '';
+  const cleanEmail = email ? xss(String(email).trim().toLowerCase()) : '';
+  const cleanPassword = String(password || '');
+
+  if (!cleanName || !cleanEmail) {
+    return res.status(400).json({ error: 'Employee name and email are required.' });
+  }
+  if (cleanPassword.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+  }
+
   try {
-    const hashedPassword = await bcrypt.hash(password, 10);
+    if (sectorId) {
+      const sector = await prisma.sector.findFirst({ where: { id: sectorId, companyId } });
+      if (!sector) {
+        return res.status(400).json({ error: 'Invalid department selection for this company.' });
+      }
+    }
+
+    const digits = mobileNumber ? String(mobileNumber).replace(/\D/g, '') : '';
+    const cleanMobile = digits.length > 0 ? digits : null;
+    const hashedPassword = await bcrypt.hash(cleanPassword, 10);
+
     const employee = await prisma.user.create({
       data: {
-        name: xss(name),
-        email: xss(email),
-        mobileNumber: mobileNumber ? mobileNumber.replace(/\D/g, '') : null,
+        name: cleanName,
+        email: cleanEmail,
+        mobileNumber: cleanMobile,
         password: hashedPassword,
         role: 'EMPLOYEE',
         companyId,
         sectorId: sectorId || null,
-        weeklyOff: weeklyOff || 'Sunday',
-        expenseEnabled: Boolean(expenseEnabled)
+        weeklyOff: weeklyOff || 'Sunday'
       }
     });
-    res.status(201).json({ message: 'Employee added successfully', employee: { id: employee.id, name: employee.name, email: employee.email } });
+
+    res.status(201).json({
+      message: 'Employee added successfully',
+      employee: {
+        id: employee.id,
+        name: employee.name,
+        email: employee.email,
+        mobileNumber: employee.mobileNumber,
+        sectorId: employee.sectorId,
+        weeklyOff: employee.weeklyOff
+      }
+    });
   } catch (err) {
-    if (err.code === 'P2002') return res.status(400).json({ error: 'This email is already registered.' });
+    if (err.code === 'P2002') {
+      const target = String(err.meta?.target || '');
+      if (target.includes('mobileNumber')) {
+        return res.status(400).json({ error: 'This mobile number is already registered.' });
+      }
+      return res.status(400).json({ error: 'This email is already registered.' });
+    }
     res.status(500).json({ error: 'Failed to add employee' });
   }
 };
 
 const updateEmployee = async (req, res) => {
   const { id } = req.params;
-  const { name, email, sectorId, mobileNumber, weeklyOff, expenseEnabled } = req.body;
+  const { name, email, sectorId, mobileNumber, weeklyOff } = req.body || {};
+  const companyId = req.user.companyId;
+
   try {
+    const existing = await prisma.user.findFirst({
+      where: companyId ? { id, companyId } : { id }
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+
+    if (sectorId) {
+      const sector = await prisma.sector.findFirst({
+        where: { id: sectorId, companyId: existing.companyId }
+      });
+      if (!sector) {
+        return res.status(400).json({ error: 'Invalid department selection for this company.' });
+      }
+    }
+
+    let normalizedMobile;
+    if (mobileNumber !== undefined) {
+      const digits = String(mobileNumber).replace(/\D/g, '');
+      normalizedMobile = digits.length > 0 ? digits : null;
+    }
+
     const updated = await prisma.user.update({
-      where: { id, companyId: req.user.companyId },
-      data: { 
-        name: name ? xss(name) : undefined, 
-        email: email ? xss(email) : undefined, 
-        mobileNumber: mobileNumber ? mobileNumber.replace(/\D/g, '') : undefined,
-        sectorId: sectorId || null,
-        weeklyOff: weeklyOff !== undefined ? weeklyOff : undefined,
-        expenseEnabled: expenseEnabled !== undefined ? Boolean(expenseEnabled) : undefined
+      where: { id },
+      data: {
+        name: name ? xss(String(name).trim()) : undefined,
+        email: email ? xss(String(email).trim().toLowerCase()) : undefined,
+        mobileNumber: normalizedMobile,
+        sectorId: sectorId === undefined ? undefined : (sectorId || null),
+        weeklyOff: weeklyOff !== undefined ? weeklyOff : undefined
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        mobileNumber: true,
+        sectorId: true,
+        weeklyOff: true,
+        forgotCheckoutCount: true,
+        createdAt: true
       }
     });
     res.json(updated);
   } catch (err) {
+    if (err.code === 'P2002') {
+      const target = String(err.meta?.target || '');
+      if (target.includes('mobileNumber')) {
+        return res.status(400).json({ error: 'This mobile number is already registered.' });
+      }
+      return res.status(400).json({ error: 'This email is already registered.' });
+    }
     res.status(500).json({ error: 'Failed to update employee' });
   }
 };
@@ -139,7 +240,12 @@ const updateEmployee = async (req, res) => {
 const deleteEmployee = async (req, res) => {
   const { id } = req.params;
   try {
-    await prisma.user.delete({ where: { id, companyId: req.user.companyId } });
+    const whereClause = req.user.companyId ? { id, companyId: req.user.companyId } : { id };
+    const existing = await prisma.user.findFirst({ where: whereClause });
+    if (!existing) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+    await prisma.user.delete({ where: { id } });
     res.json({ message: 'Employee deleted successfully' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete employee' });
@@ -149,8 +255,13 @@ const deleteEmployee = async (req, res) => {
 const resetStrikes = async (req, res) => {
   const { id } = req.params;
   try {
+    const whereClause = req.user.companyId ? { id, companyId: req.user.companyId } : { id };
+    const existing = await prisma.user.findFirst({ where: whereClause });
+    if (!existing) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
     await prisma.user.update({
-      where: { id, companyId: req.user.companyId },
+      where: { id },
       data: { forgotCheckoutCount: 0 }
     });
     res.json({ message: 'Compliance strikes reset successfully' });
@@ -161,12 +272,19 @@ const resetStrikes = async (req, res) => {
 
 const resetEmployeePassword = async (req, res) => {
   const { id } = req.params;
-  const { password } = req.body;
-  if (!password || password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters long' });
+  const { password } = req.body || {};
+  if (!password || String(password).length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters long' });
+  }
   try {
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const whereClause = req.user.companyId ? { id, companyId: req.user.companyId } : { id };
+    const existing = await prisma.user.findFirst({ where: whereClause });
+    if (!existing) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+    const hashedPassword = await bcrypt.hash(String(password), 10);
     await prisma.user.update({
-      where: { id, companyId: req.user.companyId },
+      where: { id },
       data: { password: hashedPassword }
     });
     res.json({ message: 'Employee password reset successfully' });
@@ -175,14 +293,248 @@ const resetEmployeePassword = async (req, res) => {
   }
 };
 
+const resetEmployeeDevice = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const whereClause = req.user.companyId ? { id, companyId: req.user.companyId } : { id };
+    const existing = await prisma.user.findFirst({ where: whereClause });
+    if (!existing) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+    await prisma.user.update({
+      where: { id },
+      data: { deviceId: null, otpCode: null, otpExpiry: null }
+    });
+    await logAction({
+      companyId: existing.companyId,
+      userId: req.user.id,
+      action: 'ADMIN_RESET_DEVICE',
+      details: `Cleared bound device for ${existing.email}`,
+      ip: req.ip
+    });
+    res.json({ message: 'Bound device reset successfully. Next login will bind the new device.' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to reset bound device' });
+  }
+};
+
+const toggleEmployeeActive = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const whereClause = req.user.companyId ? { id, companyId: req.user.companyId } : { id };
+    const existing = await prisma.user.findFirst({ where: whereClause });
+    if (!existing) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+    const nextActive = existing.isActive === false;
+    const updated = await prisma.user.update({
+      where: { id },
+      data: {
+        isActive: nextActive,
+        ...(nextActive ? {} : { deviceId: null, otpCode: null, otpExpiry: null })
+      },
+      select: { id: true, name: true, email: true, isActive: true }
+    });
+    await logAction({
+      companyId: existing.companyId,
+      userId: req.user.id,
+      action: nextActive ? 'EMPLOYEE_REACTIVATED' : 'EMPLOYEE_DEACTIVATED',
+      details: `${existing.email} marked ${nextActive ? 'active' : 'inactive'}`,
+      ip: req.ip
+    });
+    res.json({
+      message: nextActive ? 'Employee account reactivated' : 'Employee account deactivated (history preserved)',
+      employee: updated
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to toggle employee active status' });
+  }
+};
+
+const bulkImportEmployees = async (req, res) => {
+  const companyId = req.user.companyId;
+  const rows = Array.isArray(req.body?.employees) ? req.body.employees : [];
+
+  if (!companyId) {
+    return res.status(400).json({ error: 'Company context is required for bulk import.' });
+  }
+  if (rows.length === 0 || rows.length > 50) {
+    return res.status(400).json({ error: 'Provide between 1 and 50 employees per batch.' });
+  }
+
+  try {
+    const existingSectors = await prisma.sector.findMany({ where: { companyId } });
+    const sectorMap = new Map(existingSectors.map((s) => [s.name.toLowerCase(), s.id]));
+
+    let created = 0;
+    const skipped = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] || {};
+      const cleanName = row.name ? xss(String(row.name).trim()) : '';
+      const cleanEmail = row.email ? xss(String(row.email).trim().toLowerCase()) : '';
+      const cleanPassword = String(row.password || '');
+
+      if (!cleanName || !cleanEmail || cleanPassword.length < 6) {
+        skipped.push({ row: i + 1, email: cleanEmail || '(missing)', reason: 'Name, email, and 6+ char password required' });
+        continue;
+      }
+
+      let sectorId = null;
+      const sectorName = row.sector ? String(row.sector).trim() : '';
+      if (sectorName) {
+        const key = sectorName.toLowerCase();
+        if (sectorMap.has(key)) {
+          sectorId = sectorMap.get(key);
+        } else {
+          const newSec = await prisma.sector.create({ data: { name: xss(sectorName), companyId } });
+          sectorId = newSec.id;
+          sectorMap.set(key, sectorId);
+        }
+      }
+
+      const digits = row.mobileNumber ? String(row.mobileNumber).replace(/\D/g, '') : '';
+      const cleanMobile = digits.length > 0 ? digits : null;
+      const hashedPassword = await bcrypt.hash(cleanPassword, 8);
+
+      try {
+        await prisma.user.create({
+          data: {
+            name: cleanName,
+            email: cleanEmail,
+            mobileNumber: cleanMobile,
+            password: hashedPassword,
+            role: 'EMPLOYEE',
+            companyId,
+            sectorId,
+            weeklyOff: row.weeklyOff ? xss(String(row.weeklyOff).trim()) : 'Sunday',
+            isActive: true
+          }
+        });
+        created++;
+      } catch (err) {
+        if (err.code === 'P2002') {
+          skipped.push({ row: i + 1, email: cleanEmail, reason: 'Duplicate email or mobile number' });
+        } else {
+          skipped.push({ row: i + 1, email: cleanEmail, reason: 'Failed to create record' });
+        }
+      }
+    }
+
+    res.status(201).json({
+      message: `Imported ${created} employees${skipped.length ? ` (${skipped.length} skipped)` : ''}.`,
+      created,
+      skipped
+    });
+  } catch (err) {
+    console.error('Bulk Import Error:', err);
+    res.status(500).json({ error: 'Bulk employee import failed' });
+  }
+};
+
+const adjustAttendanceLog = async (req, res) => {
+  const companyId = req.user.companyId;
+  const { id } = req.params;
+  const { userId, checkIn, checkOut, status, notes } = req.body || {};
+
+  const validStatuses = ['PRESENT', 'LATE', 'ABSENT', 'LEAVE', 'WEEKLY_OFF', 'HOLIDAY'];
+  if (status && !validStatuses.includes(status)) {
+    return res.status(400).json({ error: 'Invalid attendance status.' });
+  }
+
+  try {
+    const cleanNotes = notes ? xss(String(notes).trim()) : 'Admin manual adjustment';
+
+    if (id) {
+      const existing = await prisma.attendance.findFirst({
+        where: companyId ? { id, companyId } : { id }
+      });
+      if (!existing) {
+        return res.status(404).json({ error: 'Attendance record not found.' });
+      }
+      const nextIn = checkIn ? new Date(checkIn) : existing.checkIn;
+      const nextOut = checkOut === null ? null : (checkOut ? new Date(checkOut) : existing.checkOut);
+      if (Number.isNaN(nextIn.getTime()) || (nextOut && (Number.isNaN(nextOut.getTime()) || nextOut <= nextIn))) {
+        return res.status(400).json({ error: 'Invalid check-in or check-out timestamp.' });
+      }
+
+      const updated = await prisma.attendance.update({
+        where: { id },
+        data: {
+          checkIn: nextIn,
+          checkOut: nextOut,
+          status: status || existing.status,
+          isAutoCheckout: false,
+          notes: cleanNotes
+        }
+      });
+      return res.json({ message: 'Attendance log updated', log: updated });
+    }
+
+    if (!userId || !checkIn) {
+      return res.status(400).json({ error: 'Employee ID and check-in time are required.' });
+    }
+
+    const targetUser = await prisma.user.findFirst({
+      where: companyId ? { id: userId, companyId } : { id: userId }
+    });
+    if (!targetUser) {
+      return res.status(404).json({ error: 'Employee not found in company.' });
+    }
+
+    const parsedIn = new Date(checkIn);
+    const parsedOut = checkOut ? new Date(checkOut) : null;
+    if (Number.isNaN(parsedIn.getTime()) || (parsedOut && (Number.isNaN(parsedOut.getTime()) || parsedOut <= parsedIn))) {
+      return res.status(400).json({ error: 'Invalid check-in or check-out timestamp.' });
+    }
+
+    const created = await prisma.attendance.create({
+      data: {
+        companyId: targetUser.companyId,
+        userId: targetUser.id,
+        checkIn: parsedIn,
+        checkOut: parsedOut,
+        status: status || 'PRESENT',
+        isAutoCheckout: false,
+        notes: cleanNotes
+      }
+    });
+    res.status(201).json({ message: 'Attendance entry recorded', log: created });
+  } catch (err) {
+    console.error('Adjust Attendance Error:', err);
+    res.status(500).json({ error: 'Failed to save attendance adjustment' });
+  }
+};
+
 const getEmployees = async (req, res) => {
   try {
-    const where = req.user.role === 'SUPER_ADMIN' ? { role: 'EMPLOYEE' } : { companyId: req.user.companyId, role: 'EMPLOYEE' };
+    const where = req.user.role === 'SUPER_ADMIN' && !req.user.companyId
+      ? { role: 'EMPLOYEE' }
+      : { companyId: req.user.companyId, role: 'EMPLOYEE' };
+
     const employees = await prisma.user.findMany({
       where,
-      select: { id: true, name: true, email: true, mobileNumber: true, createdAt: true, forgotCheckoutCount: true, sector: { select: { name: true } }, sectorId: true, weeklyOff: true }
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        mobileNumber: true,
+        createdAt: true,
+        forgotCheckoutCount: true,
+        sector: { select: { name: true } },
+        sectorId: true,
+        weeklyOff: true,
+        isActive: true,
+        deviceId: true
+      },
+      orderBy: { name: 'asc' }
     });
-    res.json(employees);
+    res.json(
+      employees.map(({ deviceId, ...rest }) => ({
+        ...rest,
+        deviceBound: Boolean(deviceId)
+      }))
+    );
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch employees' });
   }
@@ -190,76 +542,62 @@ const getEmployees = async (req, res) => {
 
 const getAnalytics = async (req, res) => {
   try {
-    const companyId = req.user.companyId;
-    const totalEmployees = await prisma.user.count({ where: { role: 'EMPLOYEE', companyId } });
-    
-    // Timezone-aware midday check (assuming IST +5:30 for user context)
-    const now = new Date();
-    const utcHours = now.getUTCHours();
-    const istHours = (utcHours + 5.5) % 24;
-    const isPastMidday = istHours >= 12;
+    const companyId = resolveCompanyScope(req);
+    const totalEmployees = await prisma.user.count({
+      where: { role: 'EMPLOYEE', isActive: true, ...(companyId ? { companyId } : {}) }
+    });
 
-    const daysArray = Array.from({ length: 7 }, (_, i) => 6 - i);
+    const todayStart = getAttendanceDayStart(new Date());
+    const windowStart = new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000);
+    const todayEnd = getAttendanceDayEnd(new Date());
 
-    const analyticsData = await Promise.all(daysArray.map(async (i) => {
-      const date = new Date();
-      date.setDate(date.getDate() - i);
-      date.setHours(0, 0, 0, 0);
-      const nextDate = new Date(date);
-      nextDate.setDate(nextDate.getDate() + 1);
+    // Fetch all 7 days in a single query
+    const logs = await prisma.attendance.findMany({
+      where: {
+        ...(companyId ? { companyId } : {}),
+        checkIn: { gte: windowStart, lt: todayEnd }
+      },
+      select: { userId: true, status: true, checkIn: true }
+    });
 
-      const dailyLogs = await prisma.attendance.findMany({
-        where: { companyId, checkIn: { gte: date, lt: nextDate } },
-        select: { userId: true, status: true }
-      });
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const analyticsData = Array.from({ length: 7 }, (_, idx) => {
+      const offsetDays = 6 - idx;
+      const dayStart = new Date(todayStart.getTime() - offsetDays * 24 * 60 * 60 * 1000);
+      const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      const dayLogs = logs.filter((l) => l.checkIn >= dayStart && l.checkIn < dayEnd);
 
-      const uniqueUserStatus = {};
-      dailyLogs.forEach(l => {
-        if (!uniqueUserStatus[l.userId] || (l.status === 'PRESENT' && uniqueUserStatus[l.userId] !== 'PRESENT')) {
-            uniqueUserStatus[l.userId] = l.status;
-        }
-      });
+      const userBest = getUserBestStatusMap(dayLogs);
+      const present = Object.values(userBest).filter((s) => s === 'PRESENT' || s === 'LATE').length;
+      const late = Object.values(userBest).filter((s) => s === 'LATE').length;
+      const onLeave = Object.values(userBest).filter((s) => s === 'LEAVE').length;
+      const off = Object.values(userBest).filter((s) => s === 'WEEKLY_OFF' || s === 'HOLIDAY').length;
+      const absent = Math.max(0, totalEmployees - present - onLeave - off);
 
-      const present = Object.values(uniqueUserStatus).filter(s => s === 'PRESENT').length;
-      const late = Object.values(uniqueUserStatus).filter(s => s === 'LATE').length;
-      const onLeave = Object.values(uniqueUserStatus).filter(s => s === 'LEAVE').length;
-      const checkedInCount = Object.keys(uniqueUserStatus).length;
-
-      const notCheckedIn = Math.max(0, totalEmployees - checkedInCount);
-      let finalLate = late;
-      let finalAbsent = notCheckedIn;
-      if (i === 0 && !isPastMidday) {
-        finalLate += notCheckedIn;
-        finalAbsent = 0;
-      }
-
+      const istDate = getISTDate(dayStart);
       return {
-        name: date.toLocaleDateString('en-US', { weekday: 'short' }),
-        Present: present + late,
-        Late: finalLate,
-        Absent: finalAbsent,
+        name: dayNames[istDate.getUTCDay()],
+        Present: present,
+        Late: late,
+        Absent: absent,
         Leave: onLeave
       };
-    }));
-
-    // Real-time Distribution for Pie Chart (Match getAttendanceSummary logic)
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayAttendances = await prisma.attendance.findMany({
-      where: { companyId, checkIn: { gte: todayStart } },
-      select: { userId: true, status: true }
     });
 
-    const userBestStatus = {};
-    todayAttendances.forEach(a => {
-        if (!userBestStatus[a.userId] || (a.status === 'PRESENT' && userBestStatus[a.userId] !== 'PRESENT')) {
-            userBestStatus[a.userId] = a.status;
-        }
-    });
+    const todayBucket = analyticsData[analyticsData.length - 1];
+    const rtPresent = todayBucket.Present;
+    const rtLeave = todayBucket.Leave;
+    const rtAbsent = todayBucket.Absent;
+    const totalPresentLogs = analyticsData.reduce((s, d) => s + d.Present, 0);
+    const totalLateLogs = analyticsData.reduce((s, d) => s + d.Late, 0);
 
-    const rtPresent = Object.values(userBestStatus).filter(s => s === 'PRESENT' || s === 'LATE').length;
-    const rtLeave = Object.values(userBestStatus).filter(s => s === 'LEAVE').length;
-    const rtAbsent = Math.max(0, totalEmployees - rtPresent - rtLeave);
+    const prevHalfAvg = (analyticsData[0].Present + analyticsData[1].Present + analyticsData[2].Present) / 3;
+    const currHalfAvg = (analyticsData[4].Present + analyticsData[5].Present + analyticsData[6].Present) / 3;
+    let growthStr = '0.0%';
+    if (prevHalfAvg > 0) {
+      const pct = ((currHalfAvg - prevHalfAvg) / prevHalfAvg) * 100;
+      growthStr = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+    }
 
     res.json({
       chartData: analyticsData,
@@ -270,8 +608,8 @@ const getAnalytics = async (req, res) => {
       ],
       stats: {
         avgAttendance: totalEmployees > 0 ? Math.round((rtPresent / totalEmployees) * 100) : 0,
-        lateRate: 0,
-        growth: "+12.5%"
+        lateRate: totalPresentLogs > 0 ? Math.round((totalLateLogs / totalPresentLogs) * 100) : 0,
+        growth: growthStr
       }
     });
   } catch (err) {
@@ -281,48 +619,55 @@ const getAnalytics = async (req, res) => {
 
 const downloadAttendanceReport = async (req, res) => {
   const { range, start, end } = req.query;
-  const companyId = req.user.companyId;
+  const companyId = resolveCompanyScope(req);
+
   try {
-    let startDate = new Date();
-    let endDate = new Date();
-    if (range === 'weekly') startDate.setDate(startDate.getDate() - 7);
-    else if (range === 'monthly') startDate.setMonth(startDate.getMonth() - 1);
-    else if (range === 'yearly') startDate.setFullYear(startDate.getFullYear() - 1);
-    else if (range === 'custom' && start && end) {
-      startDate = new Date(start);
-      endDate = new Date(end);
+    let startDate = getAttendanceDayStart(new Date());
+    let endDate = getAttendanceDayEnd(new Date());
+
+    if (range === 'today') {
+      startDate = getAttendanceDayStart(new Date());
+    } else if (range === 'weekly') {
+      startDate = new Date(startDate.getTime() - 6 * 24 * 60 * 60 * 1000);
+    } else if (range === 'monthly') {
+      startDate = new Date(startDate.getTime() - 29 * 24 * 60 * 60 * 1000);
+    } else if (range === 'yearly') {
+      startDate = new Date(startDate.getTime() - 365 * 24 * 60 * 60 * 1000);
+    } else if (range === 'custom' && start && end) {
+      startDate = getAttendanceDayStart(new Date(`${start}T12:00:00+05:30`));
+      endDate = getAttendanceDayEnd(new Date(`${end}T12:00:00+05:30`));
     }
 
     const attendance = await prisma.attendance.findMany({
-      where: { companyId, checkIn: { gte: startDate, lte: endDate } },
+      where: {
+        ...(companyId ? { companyId } : {}),
+        checkIn: { gte: startDate, lt: endDate }
+      },
       include: { user: { select: { name: true, email: true } } },
-      orderBy: { checkIn: 'desc' }
+      orderBy: { checkIn: 'desc' },
+      take: 5000
     });
 
     const escapeCsv = (val) => {
-      const s = String(val || '');
-      return (s.includes(',') || s.includes('"') || s.includes('\n')) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-
-    const formatDate = (date) => {
-      if (!date) return '--';
-      const d = new Date(date);
-      const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const year = d.getFullYear();
-      return `${day}/${month}/${year}`;
+      let s = String(val ?? '');
+      // Defend against CSV spreadsheet formula injection
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
     };
 
     let csv = 'Employee,Email,Check In Date,Check In Time,Check Out Time,Status,Variance (Minutes),Notes\n';
-    attendance.forEach(log => {
+    attendance.forEach((log) => {
       let variance = '--';
       if (log.checkIn && log.checkOut && !log.isAutoCheckout) {
         variance = Math.round((new Date(log.checkOut) - new Date(log.checkIn)) / 60000);
       }
-      let finalNotes = log.isAutoCheckout ? 'Auto checked out' : (log.notes || '');
-      const checkInTime = log.checkIn ? new Date(log.checkIn).toLocaleTimeString('en-GB') : '--';
-      const checkOutTime = log.checkOut && !log.isAutoCheckout ? new Date(log.checkOut).toLocaleTimeString('en-GB') : '--';
-      csv += `${escapeCsv(log.user.name)},${escapeCsv(log.user.email)},${escapeCsv(formatDate(log.checkIn))},${escapeCsv(checkInTime)},${escapeCsv(checkOutTime)},${escapeCsv(log.status)},${variance},${escapeCsv(finalNotes)}\n`;
+      const finalNotes = log.isAutoCheckout ? 'Auto checked out' : (log.notes || '');
+      const checkInDateStr = formatISTDisplayDate(log.checkIn);
+      const checkInTime = formatISTTime(log.checkIn);
+      const checkOutTime = log.checkOut && !log.isAutoCheckout ? formatISTTime(log.checkOut) : '--';
+      csv += `${escapeCsv(log.user?.name)},${escapeCsv(log.user?.email)},${escapeCsv(checkInDateStr)},${escapeCsv(checkInTime)},${escapeCsv(checkOutTime)},${escapeCsv(log.status)},${variance},${escapeCsv(finalNotes)}\n`;
     });
 
     const safeRange = (range || 'custom').replace(/[^a-z0-9_-]/gi, '_');
@@ -335,28 +680,52 @@ const downloadAttendanceReport = async (req, res) => {
 };
 
 const updateCompany = async (req, res) => {
-  const { name, address } = req.body;
+  const { name, address } = req.body || {};
+  if (!req.user.companyId) {
+    return res.status(400).json({ error: 'Company workspace context is required.' });
+  }
+  const cleanName = name ? xss(String(name).trim()) : undefined;
+  const cleanAddress = address !== undefined ? xss(String(address).trim()) : undefined;
+
+  if (cleanName !== undefined && !cleanName) {
+    return res.status(400).json({ error: 'Company name cannot be empty.' });
+  }
+
   try {
     const updated = await prisma.company.update({
       where: { id: req.user.companyId },
-      data: { name, address }
+      data: { name: cleanName, address: cleanAddress }
     });
     res.json(updated);
   } catch (err) {
+    if (err.code === 'P2002') {
+      return res.status(400).json({ error: 'Company name already in use.' });
+    }
     res.status(500).json({ error: 'Failed to update company profile.' });
   }
 };
 
 const createTicket = async (req, res) => {
-  const { subject, description, priority } = req.body;
+  const { subject, description, priority } = req.body || {};
+  const cleanSubject = subject ? xss(String(subject).trim()) : '';
+  const cleanDescription = description ? xss(String(description).trim()) : '';
+  const cleanPriority = ['LOW', 'NORMAL', 'HIGH', 'URGENT'].includes(priority) ? priority : 'NORMAL';
+
+  if (!cleanSubject || !cleanDescription) {
+    return res.status(400).json({ error: 'Subject and description are required.' });
+  }
+  if (!req.user.companyId) {
+    return res.status(400).json({ error: 'Company workspace context is required.' });
+  }
+
   try {
     const ticket = await prisma.supportTicket.create({
       data: {
         companyId: req.user.companyId,
         userId: req.user.id,
-        subject: xss(subject),
-        description: xss(description),
-        priority: priority || 'NORMAL'
+        subject: cleanSubject,
+        description: cleanDescription,
+        priority: cleanPriority
       }
     });
     res.json(ticket);
@@ -367,13 +736,15 @@ const createTicket = async (req, res) => {
 
 const getCompanyTickets = async (req, res) => {
   try {
+    const where = req.user.companyId ? { companyId: req.user.companyId } : {};
     const tickets = await prisma.supportTicket.findMany({
-      where: { companyId: req.user.companyId },
+      where,
       include: {
         user: { select: { name: true } },
         replies: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' } }
       },
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
+      take: 200
     });
     res.json(tickets);
   } catch (err) {
@@ -383,23 +754,30 @@ const getCompanyTickets = async (req, res) => {
 
 const getSpatialDensity = async (req, res) => {
   const { range } = req.query;
+  const companyId = resolveCompanyScope(req);
   try {
     let startDate = null;
-    if (range === 'today') { startDate = new Date(); startDate.setHours(0, 0, 0, 0); }
-    else if (range === 'week') { startDate = new Date(); startDate.setDate(startDate.getDate() - 7); }
-    else if (range === 'month') { startDate = new Date(); startDate.setMonth(startDate.getMonth() - 1); }
+    const todayStart = getAttendanceDayStart(new Date());
+    if (range === 'today') startDate = todayStart;
+    else if (range === 'week') startDate = new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000);
+    else if (range === 'month') startDate = new Date(todayStart.getTime() - 29 * 24 * 60 * 60 * 1000);
 
     const logs = await prisma.attendance.findMany({
-      where: { companyId: req.user.companyId, ...(startDate ? { checkIn: { gte: startDate } } : {}) },
-      select: { checkInLocation: true, status: true }
+      where: {
+        ...(companyId ? { companyId } : {}),
+        ...(startDate ? { checkIn: { gte: startDate } } : {})
+      },
+      select: { checkInLocation: true, status: true },
+      take: 2000
     });
 
     const densityPoints = logs
-      .filter(l => l.checkInLocation && l.checkInLocation.includes(','))
-      .map(l => {
+      .filter((l) => l.checkInLocation && l.checkInLocation.includes(','))
+      .map((l) => {
         const [lat, lng] = l.checkInLocation.split(',').map(Number);
         return { lat, lng, weight: l.status === 'LATE' ? 0.5 : 1 };
-      });
+      })
+      .filter((p) => !Number.isNaN(p.lat) && !Number.isNaN(p.lng));
     res.json(densityPoints);
   } catch (err) {
     res.status(500).json({ error: 'Internal Server Error' });
@@ -408,55 +786,41 @@ const getSpatialDensity = async (req, res) => {
 
 const getStatusEmployees = async (req, res) => {
   const { status } = req.params;
-  const companyId = req.user.companyId;
+  const companyId = resolveCompanyScope(req);
+  const normalizedTarget = String(status || '').toUpperCase();
 
   try {
     const totalEmployees = await prisma.user.findMany({
-      where: { role: 'EMPLOYEE', companyId },
+      where: { role: 'EMPLOYEE', isActive: true, ...(companyId ? { companyId } : {}) },
       select: { id: true, name: true, sector: { select: { name: true } } }
     });
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
+    const todayStart = getAttendanceDayStart(new Date());
     const attendancesToday = await prisma.attendance.findMany({
-      where: { companyId, checkIn: { gte: today } },
+      where: { ...(companyId ? { companyId } : {}), checkIn: { gte: todayStart } },
       select: { userId: true, status: true }
     });
 
-    const userBestStatus = {};
-    attendancesToday.forEach(a => {
-      if (!userBestStatus[a.userId] || (a.status === 'PRESENT' && userBestStatus[a.userId] !== 'PRESENT')) {
-        userBestStatus[a.userId] = a.status;
-      }
-    });
+    const userBestStatus = getUserBestStatusMap(attendancesToday);
 
-    const now = new Date();
-    const istHours = (now.getUTCHours() + 5.5) % 24;
-    const isPastMidday = istHours >= 12;
-
-    const filtered = totalEmployees.filter(emp => {
+    const filtered = totalEmployees.filter((emp) => {
       const currentStatus = userBestStatus[emp.id];
-      
-      if (status.toUpperCase() === 'PRESENT') return currentStatus === 'PRESENT' || currentStatus === 'LATE';
-      if (status.toUpperCase() === 'LATE') {
-          if (currentStatus === 'LATE') return true;
-          if (!currentStatus && !isPastMidday) return true; // Auto-late
-          return false;
+      if (normalizedTarget === 'PRESENT') return currentStatus === 'PRESENT' || currentStatus === 'LATE';
+      if (normalizedTarget === 'LATE') return currentStatus === 'LATE';
+      if (normalizedTarget === 'LEAVE') return currentStatus === 'LEAVE';
+      if (normalizedTarget === 'ABSENT') {
+        return !currentStatus || currentStatus === 'ABSENT';
       }
-      if (status.toUpperCase() === 'ABSENT') {
-          return !currentStatus && isPastMidday; // Auto-absent
-      }
-      if (status.toUpperCase() === 'LEAVE') return currentStatus === 'LEAVE';
-      
       return false;
     });
 
-    res.json(filtered.map(f => ({
+    res.json(
+      filtered.map((f) => ({
         id: f.id,
         name: f.name,
         sector: f.sector?.name || 'N/A'
-    })));
+      }))
+    );
   } catch (err) {
     console.error('Status Employees Error:', err);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -478,5 +842,9 @@ module.exports = {
   getSpatialDensity,
   resetStrikes,
   resetEmployeePassword,
+  resetEmployeeDevice,
+  toggleEmployeeActive,
+  bulkImportEmployees,
+  adjustAttendanceLog,
   getStatusEmployees
 };

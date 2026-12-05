@@ -13,21 +13,21 @@ const ReportsView = lazy(() => import('./views/ReportsView'));
 const RequestsView = lazy(() => import('./views/RequestsView'));
 const SettingsView = lazy(() => import('./views/SettingsView'));
 const PunchTerminal = lazy(() => import('./views/PunchTerminal'));
+const MyHistoryView = lazy(() => import('./views/MyHistoryView'));
 const CompanySupportView = lazy(() => import('./views/CompanySupportView'));
 const SpatialIntelView = lazy(() => import('./views/SpatialIntelView'));
 const NoticesView = lazy(() => import('./views/NoticesView'));
-const ExpenseTrackerView = lazy(() => import('./views/ExpenseTrackerView'));
-const AdminExpensesView = lazy(() => import('./views/AdminExpensesView'));
 const MasterAdminView = lazy(() => import('./views/MasterAdminView'));
 
 // Components
 import GlobalSidebar from './components/GlobalSidebar';
 import Topbar from './components/Topbar';
 import ToastContainer from './components/Toast';
+import AxiosInterceptor from './components/AxiosInterceptor';
+import GlobalBugReport from './components/GlobalBugReport';
 
 // Hooks
 import { useOfflineSync } from './hooks/useOfflineSync';
-import { useAutoLogout } from './hooks/useAutoLogout';
 
 const ViewLoader = () => (
     <div className="w-full h-full min-h-[300px] flex items-center justify-center">
@@ -47,8 +47,7 @@ const AppContent = () => {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [globalSearch, setGlobalSearch] = useState('');
 
-    useOfflineSync(); 
-    useAutoLogout(14400000); // 4 hour inactivity timeout
+    useOfflineSync();
 
     useEffect(() => {
         if (loading) return;
@@ -56,14 +55,14 @@ const AppContent = () => {
         if (!user) {
             localStorage.removeItem('activeView');
             if (isStandalone) {
-                if (view !== 'login' && view !== 'signup') setView('login');
+                setView(prev => (prev === 'login' ? prev : 'login'));
             } else {
-                if (view !== 'login' && view !== 'signup') setView('landing');
+                setView(prev => (prev === 'login' ? prev : 'landing'));
             }
         }
         else if (user.role === 'SUPER_ADMIN') {
             const saved = localStorage.getItem('activeView');
-            const superAdminViews = ['master-dashboard', 'master-companies', 'support-hub', 'broadcasts', 'master-alerts', 'master-profile'];
+            const superAdminViews = ['master-dashboard', 'master-companies', 'support-hub', 'broadcasts', 'master-profile'];
             if (saved && superAdminViews.includes(saved)) {
                 setView(saved);
             } else {
@@ -71,17 +70,17 @@ const AppContent = () => {
             }
         }
         else if (user.role === 'EMPLOYEE') {
-            const allowedEmployeeViews = ['terminal', 'settings', 'notices'];
-            if (user.expenseEnabled) {
-                allowedEmployeeViews.push('expenses');
-            }
-            if (!allowedEmployeeViews.includes(view)) {
-                setView('terminal');
-            }
+            const saved = localStorage.getItem('activeView');
+            const allowedEmployeeViews = ['terminal', 'my-history', 'requests', 'settings'];
+            setView(prev => {
+                if (allowedEmployeeViews.includes(prev)) return prev;
+                if (saved && allowedEmployeeViews.includes(saved)) return saved;
+                return 'terminal';
+            });
         }
         else {
             const saved = localStorage.getItem('activeView');
-            const adminViews = ['dashboard', 'personnel', 'departments', 'reports', 'spatial-intel', 'requests', 'support', 'settings', 'notices', 'admin-expenses'];
+            const adminViews = ['dashboard', 'personnel', 'departments', 'reports', 'spatial-intel', 'requests', 'support', 'settings', 'notices'];
             if (saved && adminViews.includes(saved)) {
                 setView(saved);
             } else {
@@ -92,7 +91,7 @@ const AppContent = () => {
     }, [user, isStandalone, loading]);
 
     useEffect(() => {
-        if (user && view && view !== 'login' && view !== 'signup' && view !== 'landing') {
+        if (user && view && view !== 'login' && view !== 'landing') {
             localStorage.setItem('activeView', view);
         }
         setSidebarOpen(false); 
@@ -194,7 +193,7 @@ const AppContent = () => {
                             className="flex-1 p-4 md:p-8 overflow-y-auto relative z-10"
                         >
                             <Suspense fallback={<ViewLoader />}>
-                                {['master-dashboard', 'master-companies', 'support-hub', 'broadcasts', 'master-alerts', 'master-profile'].includes(view) && <MasterAdminView currentView={view} setGlobalView={setView} />}
+                                {['master-dashboard', 'master-companies', 'support-hub', 'broadcasts', 'master-profile'].includes(view) && <MasterAdminView currentView={view} setGlobalView={setView} />}
 
                                 {view === 'dashboard' && <DashboardView />}
                                 {view === 'personnel' && <PersonnelView onNavigateToReport={handleNavigateToReport} globalSearch={globalSearch} />}
@@ -213,15 +212,15 @@ const AppContent = () => {
                                 {view === 'spatial-intel' && <SpatialIntelView />}
                                 {view === 'requests' && <RequestsView />}
                                 {view === 'support' && <CompanySupportView />}
-                                {view === 'terminal' && <PunchTerminal setView={setView} />}
+                                {view === 'terminal' && <PunchTerminal />}
+                                {view === 'my-history' && <MyHistoryView />}
                                 {view === 'settings' && <SettingsView />}
                                 {view === 'notices' && <NoticesView />}
-                                {view === 'expenses' && <ExpenseTrackerView />}
-                                {view === 'admin-expenses' && <AdminExpensesView />}
                             </Suspense>
                         </motion.div>
                     </AnimatePresence>
                 </main>
+                <GlobalBugReport />
             </div>
         );
     }
@@ -237,7 +236,9 @@ const AppContent = () => {
 const App = () => (
     <AuthProvider>
         <ToastProvider>
-            <AppContent />
+            <AxiosInterceptor>
+                <AppContent />
+            </AxiosInterceptor>
         </ToastProvider>
     </AuthProvider>
 );

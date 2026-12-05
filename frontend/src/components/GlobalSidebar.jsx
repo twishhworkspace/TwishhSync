@@ -11,8 +11,7 @@ import {
     Globe,
     Building,
     Radio,
-    Terminal,
-    CircleDollarSign
+    Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -35,7 +34,6 @@ const GlobalSidebar = ({ user, view, setView, onLogout, isOpen, setIsOpen }) => 
         { id: 'personnel', label: 'Employees', icon: Users },
         { id: 'departments', label: 'Departments', icon: Briefcase },
         { id: 'reports', label: 'Attendance Logs', icon: FileText },
-        { id: 'admin-expenses', label: 'Expense Auditor', icon: CircleDollarSign },
         { id: 'spatial-intel', label: 'Office Location', icon: Map },
         { id: 'requests', label: 'Pending Approvals', icon: ShieldCheck },
         { id: 'notices', label: 'Broadcast Board', icon: Radio },
@@ -43,8 +41,8 @@ const GlobalSidebar = ({ user, view, setView, onLogout, isOpen, setIsOpen }) => 
         { id: 'settings', label: 'System Settings', icon: Settings },
     ] : [
         { id: 'terminal', label: 'Mark Attendance', icon: ShieldCheck },
-        ...(user.expenseEnabled ? [{ id: 'expenses', label: 'Expense Tracker', icon: CircleDollarSign }] : []),
-        { id: 'requests', label: 'Leave Requests', icon: FileText },
+        { id: 'my-history', label: 'My Attendance', icon: Clock },
+        { id: 'requests', label: 'Leave & Regularize', icon: FileText },
         { id: 'settings', label: 'My Profile', icon: Settings },
     ];
 

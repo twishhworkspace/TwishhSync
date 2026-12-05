@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import axios from '../api/axios';
 import { 
     History, 
     FileSpreadsheet, 
     FileText,
-    RotateCcw
+    Plus,
+    X,
+    Loader2
 } from 'lucide-react';
 
 // API Services
@@ -32,11 +35,20 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [mode, setMode] = useState('detailed');
-    const [holidays, setHolidays] = useState(JSON.parse(localStorage.getItem('company_holidays') || '[]'));
+    const [holidays, setHolidays] = useState(() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem('company_holidays') || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+        } catch {
+            return [];
+        }
+    });
     const [notices, setNotices] = useState([]);
     const [showHolidayModal, setShowHolidayModal] = useState(false);
     const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+    const [editModal, setEditModal] = useState(null); // { mode: 'create' | 'edit', id?, userId?, date, checkInTime, checkOutTime, status, notes }
+    const [savingLog, setSavingLog] = useState(false);
 
     const months = [
         "January", "February", "March", "April", "May", "June", 
@@ -80,11 +92,11 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
                 params.start = customDates.start;
                 params.end = customDates.end;
             } else if (range === 'monthly') {
-                const startOfMonth = new Date(selectedYear, selectedMonth, 1);
-                const endOfMonth = new Date(selectedYear, selectedMonth + 1, 0);
+                const pad = (n) => String(n).padStart(2, '0');
+                const lastDay = new Date(selectedYear, selectedMonth + 1, 0).getDate();
                 params.range = 'custom';
-                params.start = startOfMonth.toISOString().split('T')[0];
-                params.end = endOfMonth.toISOString().split('T')[0];
+                params.start = `${selectedYear}-${pad(selectedMonth + 1)}-01`;
+                params.end = `${selectedYear}-${pad(selectedMonth + 1)}-${pad(lastDay)}`;
             }
             if (selectedUser) params.userId = selectedUser;
             
@@ -106,20 +118,15 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
         if (!isAdmin) return;
         const fetchMetadata = async () => {
             try {
-                // Fetch independently to prevent one failure from blocking others
-                adminService.getEmployees()
-                    .then(data => setEmployees(data))
-                    .catch(err => {
-                        console.error('Employee Fetch Failure:', err);
-                        showToast("Employee List Unavailable", "warning");
-                    });
-                
-                adminService.getOffices()
-                    .then(data => setOffices(data))
-                    .catch(err => console.error('Office Fetch Failure:', err));
+                const [empData, officeData] = await Promise.all([
+                    adminService.getEmployees(),
+                    adminService.getOffices()
+                ]);
+                setEmployees(empData);
+                setOffices(officeData);
             } catch (err) { 
                 console.error('Reporting Metadata Failure:', err); 
-                showToast("Connection Error", "warning");
+                showToast(err.response?.data?.error || "Unable to load employees or offices", "warning");
             }
         };
         fetchMetadata();
@@ -182,7 +189,7 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
             const today = new Date().toDateString();
             const missing = employees.filter(emp => {
                 const hasLog = logs.some(l => l.userId === emp.id && new Date(l.date || l.checkIn).toDateString() === today);
-                return !hasLog && emp.role !== 'ADMIN';
+                return !hasLog && emp.role !== 'ADMIN' && emp.isActive !== false;
             });
 
             return missing.map(emp => ({
@@ -206,7 +213,59 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
             );
         }
         return base;
-    }, [logs, mode, globalSearch, selectedUser, range, customDates, selectedMonth, selectedYear, employees, holidays, notices]);
+    }, [logs, mode, globalSearch, selectedUser, employees]);
+
+    const openEditModal = (log) => {
+        const ymd = log.checkIn ? new Date(log.checkIn).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        const toHHMM = (d) => d ? new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+        setEditModal({
+            mode: 'edit',
+            id: log.id,
+            userId: log.userId,
+            employeeName: log.user?.name || 'Employee',
+            date: ymd,
+            checkInTime: toHHMM(log.checkIn) || '09:30',
+            checkOutTime: log.checkOut && !log.isAutoCheckout ? toHHMM(log.checkOut) : '',
+            status: log.status || 'PRESENT',
+            notes: log.notes || ''
+        });
+    };
+
+    const handleSaveAdjustment = async (e) => {
+        e.preventDefault();
+        if (!editModal) return;
+        setSavingLog(true);
+        try {
+            const checkIn = new Date(`${editModal.date}T${editModal.checkInTime}:00+05:30`).toISOString();
+            const checkOut = editModal.checkOutTime
+                ? new Date(`${editModal.date}T${editModal.checkOutTime}:00+05:30`).toISOString()
+                : null;
+            if (editModal.mode === 'edit' && editModal.id) {
+                await axios.put(`admin/logs/${editModal.id}`, {
+                    checkIn,
+                    checkOut,
+                    status: editModal.status,
+                    notes: editModal.notes
+                });
+                showToast('Attendance log updated.', 'success');
+            } else {
+                await axios.post('admin/logs/manual', {
+                    userId: editModal.userId,
+                    checkIn,
+                    checkOut,
+                    status: editModal.status,
+                    notes: editModal.notes
+                });
+                showToast('Manual attendance recorded.', 'success');
+            }
+            setEditModal(null);
+            fetchL();
+        } catch (err) {
+            showToast(err.response?.data?.error || 'Failed to save adjustment.', 'error');
+        } finally {
+            setSavingLog(false);
+        }
+    };
 
     const handleExcelExport = () => {
         exportToExcel({
@@ -253,6 +312,22 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
 
                             <button onClick={handlePDFExport} className="nav-item opacity-40 hover:opacity-100 transition-opacity" title="Export PDF">
                                 <FileText size={16} />
+                            </button>
+
+                            <button
+                                onClick={() => setEditModal({
+                                    mode: 'create',
+                                    userId: selectedUser || (employees[0]?.id || ''),
+                                    date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+                                    checkInTime: '09:30',
+                                    checkOutTime: '18:30',
+                                    status: 'PRESENT',
+                                    notes: 'Admin manual entry'
+                                })}
+                                className="nav-item border-violet-500/30 text-violet-400 hover:bg-violet-500/10 flex items-center gap-1.5"
+                                title="Record Manual Punch"
+                            >
+                                <Plus size={14} /> Add Punch
                             </button>
                         </div>
                     </div>
@@ -318,6 +393,7 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
                     selectedUser={selectedUser} 
                     resolveLoc={resolveLoc} 
                     offices={offices} 
+                    onEditLog={openEditModal}
                 />
             </div>
 
@@ -327,6 +403,91 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
                 holidays={holidays} 
                 setHolidays={setHolidays} 
             />
+
+            {editModal && (
+                <div className="modal-overlay z-[2000]">
+                    <div className="modal-content w-[460px]">
+                        <button className="close-btn" onClick={() => setEditModal(null)}><X size={18} /></button>
+                        <h3 className="italic font-black uppercase mb-6">
+                            {editModal.mode === 'edit' ? `Adjust Log: ${editModal.employeeName}` : 'Record Manual Punch'}
+                        </h3>
+                        <form onSubmit={handleSaveAdjustment} className="space-y-5">
+                            {editModal.mode === 'create' && (
+                                <div>
+                                    <label className="label-proto">Employee</label>
+                                    <select
+                                        value={editModal.userId}
+                                        onChange={(e) => setEditModal({ ...editModal, userId: e.target.value })}
+                                        required
+                                        className="proto-input"
+                                    >
+                                        {employees.map((emp) => (
+                                            <option key={emp.id} value={emp.id}>{emp.name} ({emp.email})</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+                            <div>
+                                <label className="label-proto">Shift Date (IST)</label>
+                                <input
+                                    type="date"
+                                    value={editModal.date}
+                                    onChange={(e) => setEditModal({ ...editModal, date: e.target.value })}
+                                    required
+                                    className="proto-input"
+                                />
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="label-proto">Check-In</label>
+                                    <input
+                                        type="time"
+                                        value={editModal.checkInTime}
+                                        onChange={(e) => setEditModal({ ...editModal, checkInTime: e.target.value })}
+                                        required
+                                        className="proto-input"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="label-proto">Check-Out</label>
+                                    <input
+                                        type="time"
+                                        value={editModal.checkOutTime}
+                                        onChange={(e) => setEditModal({ ...editModal, checkOutTime: e.target.value })}
+                                        className="proto-input"
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="label-proto">Status</label>
+                                <select
+                                    value={editModal.status}
+                                    onChange={(e) => setEditModal({ ...editModal, status: e.target.value })}
+                                    className="proto-input"
+                                >
+                                    <option value="PRESENT">PRESENT</option>
+                                    <option value="LATE">LATE</option>
+                                    <option value="ABSENT">ABSENT</option>
+                                    <option value="LEAVE">LEAVE</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="label-proto">Notes</label>
+                                <input
+                                    type="text"
+                                    value={editModal.notes}
+                                    onChange={(e) => setEditModal({ ...editModal, notes: e.target.value })}
+                                    className="proto-input"
+                                    placeholder="Admin manual adjustment"
+                                />
+                            </div>
+                            <button type="submit" disabled={savingLog} className="btn-primary h-12">
+                                {savingLog ? <Loader2 className="animate-spin mx-auto size-4" /> : 'SAVE ATTENDANCE'}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

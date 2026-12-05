@@ -106,7 +106,7 @@ const GlobalBugReport = () => {
                                     <button 
                                         disabled={status !== 'IDLE'}
                                         type="submit"
-                                        className="w-full h-14 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white rounded-2xl font-black uppercase tracking-[0.2em] transition-all flex items-center justify-center gap-3"
+                                        className={`w-full h-14 ${status === 'ERROR' ? 'bg-rose-600' : 'bg-violet-600 hover:bg-violet-500'} disabled:opacity-50 text-white rounded-2xl font-black uppercase tracking-[0.2em] transition-all flex items-center justify-center gap-3`}
                                     >
                                         {status === 'SENDING' ? (
                                             <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
@@ -115,6 +115,8 @@ const GlobalBugReport = () => {
                                                 <CheckCircle2 size={20} />
                                                 TRANSMITTED
                                             </>
+                                        ) : status === 'ERROR' ? (
+                                            <span>TRANSMISSION FAILED</span>
                                         ) : (
                                             <>
                                                 <Send size={18} />

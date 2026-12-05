@@ -2,10 +2,16 @@ import { openDB } from 'idb';
 
 const DB_NAME = 'TwishhSync_Offline_DB';
 const STORE_NAME = 'pending_punches';
+const DEVICE_STORE = 'device_meta';
 
-const dbPromise = openDB(DB_NAME, 1, {
+const dbPromise = openDB(DB_NAME, 2, {
   upgrade(db) {
-    db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+    if (!db.objectStoreNames.contains(STORE_NAME)) {
+      db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+    }
+    if (!db.objectStoreNames.contains(DEVICE_STORE)) {
+      db.createObjectStore(DEVICE_STORE);
+    }
   },
 });
 
@@ -31,5 +37,23 @@ export const offlineStore = {
   async clearQueue() {
     const db = await dbPromise;
     return db.clear(STORE_NAME);
+  },
+
+  async getDeviceId() {
+    try {
+      const db = await dbPromise;
+      return await db.get(DEVICE_STORE, 'twishh_device_id');
+    } catch {
+      return null;
+    }
+  },
+
+  async setDeviceId(deviceId) {
+    try {
+      const db = await dbPromise;
+      await db.put(DEVICE_STORE, deviceId, 'twishh_device_id');
+    } catch {
+      // Ignore IDB quota/private browsing failures
+    }
   }
 };

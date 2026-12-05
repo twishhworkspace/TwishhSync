@@ -19,7 +19,6 @@ const DashboardView = () => {
     const [drawerEmployees, setDrawerEmployees] = useState([]);
     const [drawerLoading, setDrawerLoading] = useState(false);
     const [drawerSearch, setDrawerSearch] = useState('');
-    const [hoveredIndex, setHoveredIndex] = useState(null);
 
     const { user } = useAuth();
     const { showToast } = useToast();
@@ -41,7 +40,7 @@ const DashboardView = () => {
             setLoading(false); 
             setRefreshing(false); 
         }
-    }, []);
+    }, [showToast]);
 
     const fetchStatusEmployees = async (status) => {
         setDrawerLoading(true);
@@ -102,7 +101,7 @@ const DashboardView = () => {
         <div className="flex-1 flex flex-col gap-8 animate-in fade-in duration-500">
             <div className="flex flex-wrap gap-8">
                 {/* Visual Telemetry - HIDDEN ON MOBILE */}
-                <div className="glass-panel hidden md:flex flex-1 p-8 h-[400px] flex-col">
+                <div className="glass-panel flex flex-1 p-4 md:p-8 min-h-[340px] md:h-[400px] flex-col overflow-x-auto custom-scrollbar">
                     <div className="flex justify-between items-start mb-8">
                         <div>
                             <h3 className="italic font-black text-xl uppercase tracking-tight">Daily Pulse</h3>
@@ -187,7 +186,7 @@ const DashboardView = () => {
                                                             </g>
                                                         </g>
 
-                                                        <foreignObject x={i * 100 - 60} y={Math.min(200 - (d.Present / maxVal) * 160 - 100, 50)} width="140" height="90" className="pointer-events-none opacity-0 group-hover/pt:opacity-100 transition-all duration-300 transform group-hover/pt:-translate-y-2 z-50">
+                                                        <foreignObject x={Math.max(10, Math.min(450, i * 100 - 60))} y={Math.max(8, Math.min(105, 200 - (d.Present / maxVal) * 160 - 100))} width="140" height="90" className="pointer-events-none opacity-0 group-hover/pt:opacity-100 transition-all duration-300 transform group-hover/pt:-translate-y-2 z-50">
                                                             <div className="bg-slate-900/95 backdrop-blur-xl border border-white/20 rounded-2xl p-3 shadow-2xl flex flex-col gap-1 ring-1 ring-white/10">
                                                                 <div className="flex justify-between items-center px-1 border-b border-white/5 pb-2 mb-1">
                                                                     <span className="text-[11px] font-black text-slate-400 uppercase tracking-widest">{d.name}</span>
@@ -230,7 +229,7 @@ const DashboardView = () => {
 
                                                         {/* Tooltip for Bar View */}
                                                         <foreignObject 
-                                                            x={i * 100 - 60} y={Math.min(200 - (d.Present / maxVal) * 160 - 90, 60)} 
+                                                            x={Math.max(10, Math.min(450, i * 100 - 60))} y={Math.max(8, Math.min(105, 200 - (d.Present / maxVal) * 160 - 90))} 
                                                             width="140" height="90" 
                                                             className="pointer-events-none opacity-0 group-hover/pt:opacity-100 transition-all duration-300 transform group-hover/pt:-translate-y-2 z-50"
                                                         >
@@ -344,7 +343,7 @@ const DashboardView = () => {
                                             {(drawerStatus || 'Total') + ' Personnel'}
                                         </h3>
                                         <p className="text-[10px] font-black uppercase text-slate-500 tracking-[0.3em] mt-3 flex items-center gap-2">
-                                            <div className={`w-2 h-2 rounded-full animate-pulse ${drawerStatus === 'Present' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                                            <span className={`inline-block w-2 h-2 rounded-full animate-pulse ${drawerStatus === 'Present' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
                                             Real-time Tactical Overview
                                         </p>
                                     </div>

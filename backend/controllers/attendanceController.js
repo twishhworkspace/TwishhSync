@@ -1,86 +1,103 @@
+const xss = require('xss');
 const prisma = require('../db');
 const { isWithinRange } = require('../utils/geofencing');
 const { logAction } = require('../utils/logger');
 const { getAttendanceDayStart, IST_OFFSET } = require('../utils/timezone');
 
+const MAX_OFFLINE_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_FUTURE_DRIFT_MS = 5 * 60 * 1000;
+
+function resolvePunchTime(offlineTimestamp) {
+  if (!offlineTimestamp) return { punchTime: new Date() };
+  const parsed = new Date(offlineTimestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return { error: 'Invalid offlineTimestamp format' };
+  }
+  const now = Date.now();
+  if (parsed.getTime() > now + MAX_FUTURE_DRIFT_MS) {
+    return { error: 'Offline punch timestamp cannot be in the future' };
+  }
+  if (now - parsed.getTime() > MAX_OFFLINE_AGE_MS) {
+    return { error: 'Offline punch timestamp exceeded 24-hour sync window' };
+  }
+  return { punchTime: parsed };
+}
+
 const checkIn = async (req, res) => {
-  const { location, accuracy, ip, photoUrl, offlineTimestamp } = req.body || {};
+  const { location, accuracy, photoUrl, offlineTimestamp } = req.body || {};
   const userId = req.user.id;
 
+  const { punchTime, error: timeError } = resolvePunchTime(offlineTimestamp);
+  if (timeError) {
+    return res.status(400).json({ error: timeError });
+  }
+
   try {
-    const punchTime = offlineTimestamp ? new Date(offlineTimestamp) : new Date();
     const attendanceDayStart = getAttendanceDayStart(punchTime);
-
-    // 1. Guard against active sessions (ensure check-out before checking in again)
-    const activeSession = await prisma.attendance.findFirst({
-      where: {
-        userId,
-        checkOut: null
-      }
-    });
-
-    if (activeSession) {
-      return res.status(400).json({ error: 'Active check-in session already exists. Please check out first.' });
-    }
-
-    // 2. Prevent multiple check-ins on the same attendance day
-    const existing = await prisma.attendance.findFirst({
-      where: {
-        userId,
-        checkIn: { gte: attendanceDayStart }
-      }
-    });
-
-    if (existing) {
-      return res.status(400).json({ error: 'Already checked in today' });
-    }
 
     // Geofencing & Office Timing Check
     const offices = await prisma.office.findMany({ where: { companyId: req.user.companyId } });
     if (offices.length === 0) {
-        return res.status(403).json({ error: 'Verification failed due to location not defined, contact admin' });
+      return res.status(403).json({ error: 'Verification failed due to location not defined, contact admin' });
     }
-    
-    // Find the specific office the user is in to get its startTime
+
     const { inRange, lowPrecision } = isWithinRange(location, offices, accuracy);
-    
+    const activeRadius = Math.round(offices[0]?.radius || 100);
+
     if (lowPrecision) {
       return res.status(403).json({ error: 'Tactical Signal Interference: GPS accuracy too low. Please move to an open area and retry.' });
     }
 
     if (!inRange) {
-      return res.status(403).json({ error: 'Spatial Violation: You are outside the authorized office zone (100m).' });
+      return res.status(403).json({ error: `Spatial Violation: You are outside the authorized office zone (${activeRadius}m).` });
     }
 
-    // Status Determination (PRESENT vs LATE)
+    // Status Determination (PRESENT vs LATE -> 10:00 AM IST cutoff)
     let status = 'PRESENT';
-
-    // Timezone-aware 10:00 AM IST calculation on the attendance day
     const istTime = attendanceDayStart.getTime() + IST_OFFSET;
     const istDate = new Date(istTime);
     istDate.setUTCHours(10, 0, 0, 0);
     const tenAM = new Date(istDate.getTime() - IST_OFFSET);
-
     if (punchTime > tenAM) {
-        status = 'LATE';
+      status = 'LATE';
     }
 
-    const attendance = await prisma.attendance.create({
-      data: {
-        userId,
-        companyId: req.user.companyId,
-        checkIn: punchTime,
-        checkInLocation: location,
-        checkInAccuracy: accuracy ? parseFloat(accuracy) : null,
-        checkInIp: req.ip,
-        photoUrl,
-        status: status
+    // Transactional guard against duplicate concurrent check-ins
+    const txResult = await prisma.$transaction(async (tx) => {
+      const activeSession = await tx.attendance.findFirst({
+        where: { userId, checkOut: null }
+      });
+      if (activeSession) {
+        return { errorStatus: 400, error: 'Active check-in session already exists. Please check out first.' };
       }
+
+      const existing = await tx.attendance.findFirst({
+        where: { userId, checkIn: { gte: attendanceDayStart } }
+      });
+      if (existing) {
+        return { errorStatus: 400, error: 'Already checked in today' };
+      }
+
+      const attendance = await tx.attendance.create({
+        data: {
+          userId,
+          companyId: req.user.companyId,
+          checkIn: punchTime,
+          checkInLocation: location,
+          checkInAccuracy: accuracy !== undefined ? parseFloat(accuracy) : null,
+          checkInIp: req.ip,
+          photoUrl,
+          status
+        }
+      });
+
+      return { attendance };
     });
 
-    res.json(attendance);
+    if (txResult.errorStatus) {
+      return res.status(txResult.errorStatus).json({ error: txResult.error });
+    }
 
-    // Log Security Event for Forensic Analysis
     await logAction({
       companyId: req.user.companyId,
       userId,
@@ -88,7 +105,10 @@ const checkIn = async (req, res) => {
       details: `Coordinates: ${location} | Accuracy: ${accuracy || 'N/A'}m${offlineTimestamp ? ' | Offline' : ''}`,
       ip: req.ip
     });
+
+    res.json(txResult.attendance);
   } catch (err) {
+    console.error('Check-In Error:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 };
@@ -97,15 +117,14 @@ const checkOut = async (req, res) => {
   const { location, accuracy, offlineTimestamp } = req.body || {};
   const userId = req.user.id;
 
-  try {
-    const punchTime = offlineTimestamp ? new Date(offlineTimestamp) : new Date();
+  const { punchTime, error: timeError } = resolvePunchTime(offlineTimestamp);
+  if (timeError) {
+    return res.status(400).json({ error: timeError });
+  }
 
-    // Query for the latest active session (no date constraint to support night shift crossings)
+  try {
     const attendance = await prisma.attendance.findFirst({
-      where: {
-        userId,
-        checkOut: null
-      },
+      where: { userId, checkOut: null },
       orderBy: { checkIn: 'desc' }
     });
 
@@ -113,40 +132,38 @@ const checkOut = async (req, res) => {
       return res.status(400).json({ error: 'No active check-in found' });
     }
 
-    // Geofencing Check
     const offices = await prisma.office.findMany({ where: { companyId: req.user.companyId } });
     if (offices.length === 0) {
-        return res.status(403).json({ error: 'Verification failed due to location not defined, contact admin' });
+      return res.status(403).json({ error: 'Verification failed due to location not defined, contact admin' });
     }
+
     const { inRange, lowPrecision } = isWithinRange(location, offices, accuracy);
+    const activeRadius = Math.round(offices[0]?.radius || 100);
 
     if (lowPrecision) {
       return res.status(403).json({ error: 'Tactical Signal Interference: GPS accuracy too low. Policy requires high-precision sessions.' });
     }
 
     if (!inRange) {
-      return res.status(403).json({ error: 'Spatial Violation: You are outside the authorized office zone (100m).' });
+      return res.status(403).json({ error: `Spatial Violation: You are outside the authorized office zone (${activeRadius}m).` });
     }
+
+    const effectiveCheckOut = punchTime < attendance.checkIn
+      ? new Date(attendance.checkIn.getTime() + 1000)
+      : punchTime;
 
     const updated = await prisma.attendance.update({
       where: { id: attendance.id },
       data: {
-        checkOut: punchTime,
+        checkOut: effectiveCheckOut,
         checkOutLocation: location,
-        checkOutAccuracy: accuracy ? parseFloat(accuracy) : null
+        checkOutAccuracy: accuracy !== undefined ? parseFloat(accuracy) : null
       }
     });
 
-    // Temporal Integrity Verification
-    if (updated.checkOut < updated.checkIn) {
-        await prisma.attendance.update({
-            where: { id: updated.id },
-            data: { checkOut: new Date(updated.checkIn.getTime() + 1000) } 
-        });
-    }
-
     res.json(updated);
   } catch (err) {
+    console.error('Check-Out Error:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 };
@@ -154,23 +171,15 @@ const checkOut = async (req, res) => {
 const getStatus = async (req, res) => {
   const userId = req.user.id;
   try {
-    // 1. Prioritize returning any active session (where checkOut is null)
     let attendance = await prisma.attendance.findFirst({
-      where: {
-        userId,
-        checkOut: null
-      },
+      where: { userId, checkOut: null },
       orderBy: { checkIn: 'desc' }
     });
 
-    // 2. If no active session, find the most recent completed log for the current attendance day
     if (!attendance) {
       const attendanceDayStart = getAttendanceDayStart(new Date());
       attendance = await prisma.attendance.findFirst({
-        where: {
-          userId,
-          checkIn: { gte: attendanceDayStart }
-        },
+        where: { userId, checkIn: { gte: attendanceDayStart } },
         orderBy: { checkIn: 'desc' }
       });
     }
@@ -182,20 +191,20 @@ const getStatus = async (req, res) => {
 };
 
 const verifyLocation = async (req, res) => {
-  const { location } = req.body || {};
-  
+  const { location, accuracy } = req.body || {};
+
   try {
     const offices = await prisma.office.findMany({ where: { companyId: req.user.companyId } });
     if (offices.length === 0) {
-      return res.status(403).json({ 
-        inRange: false, 
-        error: 'Verification failed due to location not defined, contact admin' 
+      return res.status(403).json({
+        inRange: false,
+        error: 'Verification failed due to location not defined, contact admin'
       });
     }
 
-    const { accuracy } = req.body || {};
-    const { inRange, lowPrecision } = isWithinRange(location, offices, accuracy);
-    res.json({ inRange, lowPrecision });
+    const { inRange, lowPrecision, matchedOffice } = isWithinRange(location, offices, accuracy);
+    const radius = Math.round(matchedOffice?.radius || offices[0]?.radius || 100);
+    res.json({ inRange, lowPrecision, radius });
   } catch (err) {
     res.status(500).json({ error: 'Spatial Verification Error' });
   }
@@ -203,7 +212,8 @@ const verifyLocation = async (req, res) => {
 
 const getHistory = async (req, res) => {
   const userId = req.user.id;
-  const limit = req.query.limit ? parseInt(req.query.limit) : 50;
+  const parsedLimit = parseInt(req.query.limit, 10);
+  const limit = Number.isNaN(parsedLimit) ? 50 : Math.min(Math.max(parsedLimit, 1), 500);
 
   try {
     const logs = await prisma.attendance.findMany({
@@ -220,8 +230,9 @@ const getHistory = async (req, res) => {
 const logMissedCheckoutReason = async (req, res) => {
   const { attendanceId, reason } = req.body || {};
   const userId = req.user.id;
+  const cleanReason = reason ? xss(String(reason).trim()) : '';
 
-  if (!attendanceId || !reason) {
+  if (!attendanceId || !cleanReason) {
     return res.status(400).json({ error: 'Missing attendanceId or reason' });
   }
 
@@ -234,9 +245,9 @@ const logMissedCheckoutReason = async (req, res) => {
       return res.status(404).json({ error: 'Attendance record not found' });
     }
 
-    const updatedNotes = record.notes 
-      ? `${record.notes} | Reason: ${reason}` 
-      : `Reason: ${reason}`;
+    const updatedNotes = record.notes
+      ? `${record.notes} | Reason: ${cleanReason}`
+      : `Reason: ${cleanReason}`;
 
     const updated = await prisma.attendance.update({
       where: { id: attendanceId },

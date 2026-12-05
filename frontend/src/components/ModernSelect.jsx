@@ -44,7 +44,8 @@ const ModernSelect = ({ value, onChange, options, placeholder = "Select option",
                 <div className="absolute top-full mt-2 left-0 w-full min-w-[150px] bg-slate-950 border border-white/10 rounded-xl shadow-2xl z-[110] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
                     <div className="max-h-[200px] overflow-y-auto custom-scrollbar p-1">
                         {options.map((opt) => (
-                            <button 
+                            <button
+                                type="button"
                                 key={opt.value}
                                 onClick={() => { onChange(opt.value); setIsOpen(false); }}
                                 className={`

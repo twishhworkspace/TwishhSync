@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import axios from '../api/axios';
-import { History, MapPin, Loader2, Check, X } from 'lucide-react';
+import { History, Loader2, Check, X } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 
 import { useAuth } from '../context/AuthContext';
@@ -18,12 +18,19 @@ const RequestsView = () => {
     // Modal States
     const [showLeaveModal, setShowLeaveModal] = useState(false);
     const [showOutModal, setShowOutModal] = useState(false);
+    const [showRegModal, setShowRegModal] = useState(false);
     const [leaveDates, setLeaveDates] = useState({ start: '', end: '' });
     const [leaveReason, setLeaveReason] = useState('');
     const [outReason, setOutReason] = useState('');
+    const [regForm, setRegForm] = useState({
+        attendanceDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+        checkInTime: '09:30',
+        checkOutTime: '18:30',
+        reason: ''
+    });
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const fetchR = async () => {
+    const fetchR = useCallback(async () => {
         setRefreshing(true);
         try {
             const statusParam = tab === 'PENDING' ? 'PENDING' : 'APPROVED,REJECTED'; 
@@ -32,36 +39,36 @@ const RequestsView = () => {
             if (isAdmin) {
                 endpoint = requestType === 'OUT-LOCATION' 
                     ? `admin/requests/out-location?status=${statusParam}`
+                    : requestType === 'REGULARIZATION'
+                    ? `admin/requests/regularization?status=${statusParam}`
                     : `admin/requests/leave?status=${statusParam}`;
             } else {
                 // Employees only see their own requests
                 endpoint = requestType === 'OUT-LOCATION'
                     ? `out-location/my?status=${statusParam}`
+                    : requestType === 'REGULARIZATION'
+                    ? `regularization/my?status=${statusParam}`
                     : `leave/my?status=${statusParam}`;
             }
 
             const r = await axios.get(endpoint);
-            console.log(`[Telemetry] Response received:`, r.data);
             setRequests(r.data);
         } catch (err) {
-            console.error('[Telemetry] Request failure details:', {
-                message: err.message,
-                response: err.response?.data,
-                status: err.response?.status
-            });
             const msg = err.response?.data?.message || err.response?.data?.error || "Unable to load requests.";
             showToast(msg, "error");
         } finally { setLoading(false); setRefreshing(false); }
-    };
+    }, [isAdmin, tab, requestType, showToast]);
 
     useEffect(() => { 
         fetchR(); 
-    }, [isAdmin, tab, requestType]);
+    }, [fetchR]);
 
     const handleAction = async (id, action) => {
         try {
             const endpoint = requestType === 'OUT-LOCATION'
                 ? `admin/requests/out-location/${id}/process`
+                : requestType === 'REGULARIZATION'
+                ? `admin/requests/regularization/${id}/process`
                 : `admin/requests/leave/${id}/process`;
             await axios.post(endpoint, { action });
             showToast(`Request ${action === 'APPROVE' ? 'Authorized' : 'Denied'}.`, "success");
@@ -104,6 +111,30 @@ const RequestsView = () => {
         } finally { setIsSubmitting(false); }
     };
 
+    const handleRegularizationSubmit = async (e) => {
+        e.preventDefault();
+        setIsSubmitting(true);
+        try {
+            const requestedIn = new Date(`${regForm.attendanceDate}T${regForm.checkInTime}:00+05:30`).toISOString();
+            const requestedOut = regForm.checkOutTime
+                ? new Date(`${regForm.attendanceDate}T${regForm.checkOutTime}:00+05:30`).toISOString()
+                : undefined;
+            await axios.post('regularization/submit', {
+                attendanceDate: regForm.attendanceDate,
+                requestedIn,
+                requestedOut,
+                reason: regForm.reason
+            });
+            showToast("Regularization request submitted.", "success");
+            setShowRegModal(false);
+            setRegForm((prev) => ({ ...prev, reason: '' }));
+            setRequestType('REGULARIZATION');
+            fetchR();
+        } catch (err) {
+            showToast(err.response?.data?.error || "Regularization submission failed.", "error");
+        } finally { setIsSubmitting(false); }
+    };
+
     if (loading) return <div className="p-20 opacity-40 text-center"><Loader2 className="animate-spin mx-auto" /></div>;
 
     return (
@@ -126,6 +157,12 @@ const RequestsView = () => {
                     >
                         Leave Permission
                     </button>
+                    <button 
+                        onClick={() => setRequestType('REGULARIZATION')}
+                        className={`text-[11px] font-black uppercase tracking-[0.2em] pb-2 transition-all ${requestType === 'REGULARIZATION' ? 'text-white border-b-2 border-white' : 'text-slate-500 hover:text-slate-300'}`}
+                    >
+                        Regularization
+                    </button>
                 </div>
                     <div className="flex gap-4 mt-2">
                         <button 
@@ -146,6 +183,7 @@ const RequestsView = () => {
                     {!isAdmin && (
                         <div className="flex gap-2">
                             <button onClick={() => setShowLeaveModal(true)} className="btn-primary px-3 sm:px-6 h-10 text-[8px] sm:text-[9px] bg-amber-500 hover:bg-amber-600 uppercase italic font-black whitespace-nowrap">Apply Leave</button>
+                            <button onClick={() => setShowRegModal(true)} className="btn-primary px-3 sm:px-6 h-10 text-[8px] sm:text-[9px] bg-violet-600 hover:bg-violet-500 uppercase italic font-black whitespace-nowrap">Regularize</button>
                         </div>
                     )}
                     <button className="nav-item opacity-40 hover:opacity-100 transition-opacity p-2" onClick={fetchR}>
@@ -163,7 +201,7 @@ const RequestsView = () => {
                     <thead>
                         <tr>
                              <th>Employee Details</th>
-                             <th>{requestType === 'LEAVE' ? 'Leave Period' : 'Date Submitted'}</th>
+                             <th>{requestType === 'LEAVE' ? 'Leave Period' : requestType === 'REGULARIZATION' ? 'Shift & Times' : 'Date Submitted'}</th>
                              {tab === 'HISTORY' && <th>Action Date</th>}
                              <th>Category</th>
                              <th>Reason for Request</th>
@@ -182,6 +220,17 @@ const RequestsView = () => {
                                             </span>
                                             <span className="text-[8px] text-slate-500 uppercase font-black">
                                                 Applied on {r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-GB') : '--'}
+                                            </span>
+                                        </div>
+                                    ) : requestType === 'REGULARIZATION' ? (
+                                        <div className="flex flex-col">
+                                            <span className="text-white text-[10px] font-mono">
+                                                {r.attendanceDate ? new Date(r.attendanceDate).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '--'}
+                                            </span>
+                                            <span className="text-[9px] text-violet-400 font-mono">
+                                                {r.requestedIn ? new Date(r.requestedIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '--'}
+                                                {' → '}
+                                                {r.requestedOut ? new Date(r.requestedOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '--'}
                                             </span>
                                         </div>
                                     ) : (
@@ -269,6 +318,61 @@ const RequestsView = () => {
                             </div>
                             <button className="btn-primary w-full h-14" disabled={isSubmitting}>
                                 {isSubmitting ? <Loader2 className="animate-spin mx-auto" /> : 'TRANSMIT REQUEST'}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {showRegModal && (
+                <div className="modal-overlay">
+                    <div className="modal-content w-[450px]">
+                        <button className="close-btn" onClick={() => setShowRegModal(false)}><X size={18} /></button>
+                        <h3 className="italic font-black uppercase mb-6">Regularize Attendance</h3>
+                        <form onSubmit={handleRegularizationSubmit} className="space-y-5">
+                            <div>
+                                <label className="label-proto">Shift Date (IST)</label>
+                                <input
+                                    type="date"
+                                    value={regForm.attendanceDate}
+                                    onChange={(e) => setRegForm({ ...regForm, attendanceDate: e.target.value })}
+                                    required
+                                    className="proto-input"
+                                />
+                            </div>
+                            <div className="flex gap-4">
+                                <div className="flex-1">
+                                    <label className="label-proto">Check-In Time</label>
+                                    <input
+                                        type="time"
+                                        value={regForm.checkInTime}
+                                        onChange={(e) => setRegForm({ ...regForm, checkInTime: e.target.value })}
+                                        required
+                                        className="proto-input"
+                                    />
+                                </div>
+                                <div className="flex-1">
+                                    <label className="label-proto">Check-Out Time</label>
+                                    <input
+                                        type="time"
+                                        value={regForm.checkOutTime}
+                                        onChange={(e) => setRegForm({ ...regForm, checkOutTime: e.target.value })}
+                                        className="proto-input"
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="label-proto">Reason</label>
+                                <textarea
+                                    value={regForm.reason}
+                                    onChange={(e) => setRegForm({ ...regForm, reason: e.target.value })}
+                                    placeholder="Explain missed check-in / check-out..."
+                                    required
+                                    className="w-full bg-white/5 border-white/10 rounded-xl p-4 text-xs italic min-h-[90px]"
+                                />
+                            </div>
+                            <button className="btn-primary w-full h-14" disabled={isSubmitting}>
+                                {isSubmitting ? <Loader2 className="animate-spin mx-auto" /> : 'SUBMIT REGULARIZATION'}
                             </button>
                         </form>
                     </div>

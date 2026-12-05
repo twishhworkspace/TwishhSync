@@ -1,45 +1,192 @@
 const xss = require('xss');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const {
+  generateRegistrationOptions,
+  verifyRegistrationResponse,
+  generateAuthenticationOptions,
+  verifyAuthenticationResponse,
+} = require('@simplewebauthn/server');
 const { sendOTP } = require('../utils/email');
 const { logAction } = require('../utils/logger');
-const crypto = require('crypto');
 const prisma = require('../db');
+
+const TEN_YEARS_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+const OTP_EXPIRY_MS = 15 * 60 * 1000;
+const OTP_COOLDOWN_MS = 2 * 60 * 1000;
+
+function hashOtp(otp) {
+  return crypto.createHash('sha256').update(String(otp)).digest('hex');
+}
+
+function safeEqualHex(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+async function findUserByIdentifier(identifier, include = {}) {
+  const clean = String(identifier || '').trim().toLowerCase();
+  if (!clean) return null;
+
+  const isEmailInput = clean.includes('@');
+  const digitsOnly = clean.replace(/\D/g, '');
+  const orConditions = [{ email: clean }];
+
+  if (!isEmailInput && digitsOnly.length >= 6) {
+    orConditions.push({ mobileNumber: clean }, { mobileNumber: digitsOnly });
+    if (digitsOnly.length >= 10) {
+      orConditions.push({ mobileNumber: { endsWith: digitsOnly.slice(-10) } });
+    }
+  }
+
+  return prisma.user.findFirst({
+    where: { OR: orConditions },
+    include
+  });
+}
+
+function issueDeviceSession(res, user, boundDeviceId) {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET_MISSING');
+  }
+
+  const token = jwt.sign(
+    {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      companyId: user.companyId,
+      deviceId: boundDeviceId || null
+    },
+    process.env.JWT_SECRET
+  );
+
+  const isProd = process.env.NODE_ENV === 'production';
+  res.cookie('token', token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    path: '/',
+    maxAge: TEN_YEARS_MS
+  });
+
+  return {
+    token,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      mobileNumber: user.mobileNumber || null,
+      role: user.role,
+      companyId: user.companyId,
+      deviceId: boundDeviceId || null,
+      forgotCheckoutCount: user.forgotCheckoutCount || 0,
+      hasPasskey: Array.isArray(user.authenticators) ? user.authenticators.length > 0 : Boolean(user.hasPasskey)
+    }
+  };
+}
+
+async function handleDeviceBindingOrOtp({ user, clientDeviceId, req }) {
+  if (process.env.DISABLE_DEVICE_BINDING === 'true') {
+    return { boundDeviceId: user.deviceId || clientDeviceId || null };
+  }
+
+  if (!clientDeviceId || typeof clientDeviceId !== 'string' || !clientDeviceId.trim()) {
+    return { errorStatus: 400, error: 'Device identifier is required to establish a bound session.' };
+  }
+
+  const trimmedDeviceId = clientDeviceId.trim();
+
+  // New/changed device -> enforce Email OTP verification for ALL roles
+  if (user.deviceId && user.deviceId !== trimmedDeviceId) {
+    if (user.otpExpiry) {
+      const generatedAt = user.otpExpiry.getTime() - OTP_EXPIRY_MS;
+      const cooldownEnd = generatedAt + OTP_COOLDOWN_MS;
+      if (Date.now() < cooldownEnd) {
+        const secondsLeft = Math.ceil((cooldownEnd - Date.now()) / 1000);
+        return {
+          errorStatus: 429,
+          error: `Security Protocol: Please wait ${secondsLeft} seconds before requesting a new verification code.`
+        };
+      }
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const otpExpiry = new Date(Date.now() + OTP_EXPIRY_MS);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { otpCode: hashOtp(otp), otpExpiry }
+    });
+
+    const sent = await sendOTP(user.email, otp);
+    if (!sent) {
+      return { errorStatus: 500, error: 'Verification Service Unstable. Please try again later.' };
+    }
+
+    await logAction({
+      companyId: user.companyId,
+      userId: user.id,
+      action: 'OTP_GENERATED',
+      details: `OTP generated for new device switch (${trimmedDeviceId})`,
+      ip: req.ip
+    });
+
+    return {
+      requireOtp: true,
+      body: {
+        status: 'REQUIRE_OTP',
+        message: 'New device detected. Please enter the verification code sent to your email.'
+      }
+    };
+  }
+
+  // First login on any device -> bind silently
+  if (!user.deviceId) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { deviceId: trimmedDeviceId }
+    });
+
+    await logAction({
+      companyId: user.companyId,
+      userId: user.id,
+      action: 'DEVICE_BOUND_INITIAL',
+      details: `Initial device hardware binding established (${trimmedDeviceId})`,
+      ip: req.ip
+    });
+  }
+
+  return { boundDeviceId: trimmedDeviceId };
+}
 
 const login = async (req, res) => {
   const email = req.body.email?.trim().toLowerCase();
   const password = req.body.password?.trim();
+  const clientDeviceId = req.body.deviceId || req.headers['x-device-id'];
 
-  // Basic Input Validation
   if (!email || !password) {
     return res.status(400).json({ error: 'Email/Mobile and password are required' });
   }
 
   try {
-    // Normalize identifier for mobile number search (strip spaces, dashes, etc.)
-    const digitsOnly = email.replace(/\D/g, '');
-    const last10 = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : null;
-
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: email },
-          { mobileNumber: email },
-          { mobileNumber: digitsOnly },
-          { mobileNumber: { endsWith: last10 || 'UNDEFINED_STRING_MATCH' } }
-        ]
-      },
-      include: { company: true, authenticators: { select: { id: true } } }
+    const user = await findUserByIdentifier(email, {
+      company: true,
+      authenticators: { select: { id: true } }
     });
     if (!user) return res.status(401).json({ error: 'Wrong username entered' });
 
-    // RESTRICTION: Employees are restricted to Mobile Access only
     const ua = req.headers['user-agent'] || '';
     const isMobile = /mobile|iphone|ipad|android/i.test(ua);
     if (user.role === 'EMPLOYEE' && !isMobile && process.env.SECURITY_DISABLED !== 'true') {
       return res.status(403).json({
         error: 'Security Protocol: Employee access is restricted to mobile devices only. Please log in from your phone.'
       });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({ error: 'Your account has been deactivated. Contact your administrator.' });
     }
 
     if (user.company?.status === 'SUSPENDED' && user.role !== 'SUPER_ADMIN') {
@@ -49,106 +196,20 @@ const login = async (req, res) => {
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) return res.status(401).json({ error: 'Wrong password entered' });
 
-    const clientDeviceId = req.body.deviceId;
-
-    // Device Verification Logic: Only enforce for EMPLOYEES
-    if (user.role === 'EMPLOYEE' && process.env.SECURITY_DISABLED !== 'true') {
-      if (user.deviceId && user.deviceId !== clientDeviceId) {
-        /* 
-        // Rate Limiting: 2-minute cooldown between OTP generations
-        if (user.otpExpiry) {
-          const generatedAt = new Date(user.otpExpiry.getTime() - 10 * 60 * 1000);
-          const cooldownEnd = new Date(generatedAt.getTime() + 2 * 60 * 1000);
-          const now = new Date();
-
-          if (now < cooldownEnd) {
-            const secondsLeft = Math.ceil((cooldownEnd - now) / 1000);
-            return res.status(429).json({
-              error: `Security Protocol: Please wait ${secondsLeft} seconds before requesting a new code.`
-            });
-          }
-        }
-        */
-
-        // New Device Detected - Generate OTP
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
-        const otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 Minutes
-
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { otpCode: otp, otpExpiry }
-        });
-
-        const sent = await sendOTP(user.email, otp);
-        if (!sent) return res.status(500).json({ error: 'Verification Service Unstable. Please try again later.' });
-
-        // LOG SECURITY EVENT: OTP GENERATION
-        await logAction({
-          companyId: user.companyId,
-          userId: user.id,
-          action: 'OTP_GENERATED',
-          details: `OTP generated for new device switch (${clientDeviceId})`,
-          ip: req.ip
-        });
-
-        return res.json({
-          status: 'REQUIRE_OTP',
-          message: 'New device detected. Please enter the verification code sent to your email.'
-        });
-      }
-
-      // If it's their very first device, bind it silently
-      if (!user.deviceId && clientDeviceId) {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { deviceId: clientDeviceId }
-        });
-
-        // LOG SECURITY EVENT: FIRST DEVICE BINDING
-        await logAction({
-          companyId: user.companyId,
-          userId: user.id,
-          action: 'DEVICE_BOUND_INITIAL',
-          details: `Initial device hardware binding established (${clientDeviceId})`,
-          ip: req.ip
-        });
-      }
+    const bindingResult = await handleDeviceBindingOrOtp({ user, clientDeviceId, req });
+    if (bindingResult.errorStatus) {
+      return res.status(bindingResult.errorStatus).json({ error: bindingResult.error });
+    }
+    if (bindingResult.requireOtp) {
+      return res.json(bindingResult.body);
     }
 
-    if (!process.env.JWT_SECRET) {
-      console.error('CRITICAL: JWT_SECRET is not defined in environment variables.');
+    const session = issueDeviceSession(res, user, bindingResult.boundDeviceId);
+    res.json(session);
+  } catch (err) {
+    if (err.message === 'JWT_SECRET_MISSING') {
       return res.status(500).json({ error: 'Authentication service misconfigured' });
     }
-
-    const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role, companyId: user.companyId },
-      process.env.JWT_SECRET,
-      { expiresIn: '30d' }
-    );
-
-    // Set Environment-Aware Cookie
-    const isProd = process.env.NODE_ENV === 'production';
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: isProd, // Only secure in prod
-      sameSite: isProd ? 'none' : 'lax',
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
-    });
-
-    res.json({
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        companyId: user.companyId,
-        hasPasskey: user.authenticators && user.authenticators.length > 0,
-        expenseEnabled: user.expenseEnabled
-      }
-    });
-  } catch (err) {
     console.error('Login Error:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
@@ -158,17 +219,18 @@ const getProfile = async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user.id },
-      select: { 
-        id: true, 
-        name: true, 
-        email: true, 
+      select: {
+        id: true,
+        name: true,
+        email: true,
         mobileNumber: true,
-        role: true, 
-        sector: true, 
-        companyId: true, 
-        company: true, 
+        role: true,
+        sector: true,
+        companyId: true,
+        company: true,
+        deviceId: true,
+        isActive: true,
         forgotCheckoutCount: true,
-        expenseEnabled: true,
         authenticators: {
           select: {
             id: true,
@@ -177,6 +239,9 @@ const getProfile = async (req, res) => {
         }
       }
     });
+    if (!user) {
+      return res.status(404).json({ error: 'User profile not found' });
+    }
     res.json(user);
   } catch (err) {
     console.error('Get Profile Error:', err);
@@ -185,18 +250,46 @@ const getProfile = async (req, res) => {
 };
 
 const updateProfile = async (req, res) => {
-  const { name, email, password } = req.body;
+  const { name, email, password } = req.body || {};
   const userId = req.user.id;
 
   try {
+    const normalizedEmail = email ? email.trim().toLowerCase() : undefined;
+    if (normalizedEmail) {
+      const existing = await prisma.user.findFirst({
+        where: { email: normalizedEmail, NOT: { id: userId } }
+      });
+      if (existing) {
+        return res.status(400).json({ error: 'This email address is already registered.' });
+      }
+    }
+
     const updated = await prisma.user.update({
       where: { id: userId },
       data: {
-        name: name ? xss(name) : undefined,
-        email: email ? xss(email) : undefined,
+        name: name ? xss(name.trim()) : undefined,
+        email: normalizedEmail ? xss(normalizedEmail) : undefined,
         password: password ? await bcrypt.hash(password, 10) : undefined
       },
-      select: { id: true, name: true, email: true, role: true, companyId: true, forgotCheckoutCount: true }
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        mobileNumber: true,
+        role: true,
+        sector: true,
+        companyId: true,
+        company: true,
+        deviceId: true,
+        isActive: true,
+        forgotCheckoutCount: true,
+        authenticators: {
+          select: {
+            id: true,
+            createdAt: true
+          }
+        }
+      }
     });
 
     res.json(updated);
@@ -207,9 +300,12 @@ const updateProfile = async (req, res) => {
 };
 
 const registerCompany = async (req, res) => {
-  const { companyName, adminName, email, password } = req.body;
+  const companyName = req.body.companyName?.trim();
+  const adminName = req.body.adminName?.trim();
+  const email = req.body.email?.trim().toLowerCase();
+  const password = req.body.password;
+  const clientDeviceId = (req.body.deviceId || req.headers['x-device-id'] || '').trim() || null;
 
-  // Input Validation
   if (!companyName || !adminName || !email || !password) {
     return res.status(400).json({ error: 'All fields are required for registration.' });
   }
@@ -224,24 +320,22 @@ const registerCompany = async (req, res) => {
   }
 
   try {
-    // Check if email already exists
+    const cleanCompany = xss(companyName);
     const existingUser = await prisma.user.findUnique({ where: { email } });
     if (existingUser) {
       return res.status(400).json({ error: 'Email already registered.' });
     }
 
-    // Check if company name already exists
-    const existingCompany = await prisma.company.findUnique({ where: { name: companyName } });
+    const existingCompany = await prisma.company.findUnique({ where: { name: cleanCompany } });
     if (existingCompany) {
       return res.status(400).json({ error: 'Company name already in use.' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Run within a transaction to ensure both company and user are created
     const result = await prisma.$transaction(async (tx) => {
       const company = await tx.company.create({
-        data: { name: companyName }
+        data: { name: cleanCompany }
       });
 
       const user = await tx.user.create({
@@ -250,86 +344,44 @@ const registerCompany = async (req, res) => {
           email: xss(email),
           password: hashedPassword,
           role: 'COMPANY_ADMIN',
-          companyId: company.id
+          companyId: company.id,
+          deviceId: clientDeviceId
         }
       });
 
       return { company, user };
     });
 
-    // --- SESSION INITIALIZATION START ---
-    if (!process.env.JWT_SECRET) {
-      console.error('CRITICAL: JWT_SECRET is not defined in environment variables.');
-      return res.status(500).json({ error: 'Authentication service misconfigured' });
-    }
-
-    const { user } = result;
-
-    const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role, companyId: user.companyId },
-      process.env.JWT_SECRET,
-      { expiresIn: '30d' }
-    );
-
-    // Set Environment-Aware Cookie
-    const isProd = process.env.NODE_ENV === 'production';
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? 'none' : 'lax',
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
-    });
-    // --- SESSION INITIALIZATION END ---
-
+    const session = issueDeviceSession(res, result.user, clientDeviceId);
     res.status(201).json({
       message: 'Company Hub Initialized. Welcome to TwishhSync.',
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        companyId: user.companyId
-      }
+      ...session
     });
   } catch (err) {
+    if (err.message === 'JWT_SECRET_MISSING') {
+      return res.status(500).json({ error: 'Authentication service misconfigured' });
+    }
     console.error('[CRITICAL] REGISTER COMPANY FAILURE:', err);
-    res.status(500).json({
-      error: 'Tactical Provisioning Failure',
-      details: err.message,
-      stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
-    });
+    res.status(500).json({ error: 'Company provisioning failed. Please try again.' });
   }
 };
 
 const verifyOTP = async (req, res) => {
   const email = req.body.email?.trim().toLowerCase();
-  const { otp, deviceId } = req.body;
+  const otp = req.body.otp;
+  const deviceId = (req.body.deviceId || req.headers['x-device-id'] || '').trim();
 
-  // Allow empty string for deviceId but ensure it's provided in the request
-  if (!email || !otp || deviceId === undefined) {
+  if (!email || !otp || !deviceId) {
     return res.status(400).json({ error: 'Verification data incomplete' });
   }
 
   try {
-    const digitsOnly = email.replace(/\D/g, '');
-    const last10 = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : null;
-
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: email },
-          { mobileNumber: email },
-          { mobileNumber: digitsOnly },
-          { mobileNumber: { endsWith: last10 || 'UNDEFINED_STRING_MATCH' } }
-        ]
-      },
-      include: { company: true, authenticators: { select: { id: true } } }
+    const user = await findUserByIdentifier(email, {
+      company: true,
+      authenticators: { select: { id: true } }
     });
     if (!user) return res.status(401).json({ error: 'Invalid session' });
 
-    // RESTRICTION: Employees are restricted to Mobile Access only
     const ua = req.headers['user-agent'] || '';
     const isMobile = /mobile|iphone|ipad|android/i.test(ua);
     if (user.role === 'EMPLOYEE' && !isMobile && process.env.SECURITY_DISABLED !== 'true') {
@@ -338,34 +390,33 @@ const verifyOTP = async (req, res) => {
       });
     }
 
+    if (user.isActive === false) {
+      return res.status(403).json({ error: 'Your account has been deactivated. Contact your administrator.' });
+    }
+
     if (user.company?.status === 'SUSPENDED' && user.role !== 'SUPER_ADMIN') {
       return res.status(403).json({ error: 'Your company access has been suspended by the platform administrator.' });
     }
 
-    // Robust OTP matching (handles type mismatches, formatting, and whitespace)
-    // Strips ALL non-digit characters to ensure 123 456 matches 123456
-    const storedOtp = user.otpCode?.toString().replace(/\D/g, '');
     const inputOtp = otp?.toString().replace(/\D/g, '');
-
-    const now = new Date();
-
-    console.log(`[OTP_FORENSICS] Attempt for ${email}:`);
-    console.log(`  - Input OTP:  [${inputOtp}]`);
-    console.log(`  - Stored OTP: [${storedOtp}]`);
-    console.log(`  - Current Time: ${now.toISOString()}`);
-    console.log(`  - OTP Expiry:   ${user.otpExpiry?.toISOString()}`);
-    console.log(`  - Match Status: ${storedOtp === inputOtp ? 'SUCCESS' : 'FAILURE'}`);
-    console.log(`  - Expiry Status: ${now > user.otpExpiry ? 'EXPIRED' : 'VALID'}`);
-
-    if (!storedOtp || storedOtp !== inputOtp) {
-      return res.status(401).json({ error: 'Invalid verification code' });
+    if (!user.otpCode || !user.otpExpiry || !inputOtp) {
+      return res.status(401).json({ error: 'No active verification code found. Please log in again.' });
     }
 
-    if (now > user.otpExpiry) {
+    if (new Date() > user.otpExpiry) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { otpCode: null, otpExpiry: null }
+      });
       return res.status(401).json({ error: 'Verification code expired' });
     }
 
-    // OTP Verified - Bind new device
+    const inputHash = hashOtp(inputOtp);
+    if (!safeEqualHex(user.otpCode, inputHash)) {
+      return res.status(401).json({ error: 'Invalid verification code' });
+    }
+
+    // Bind new device (revoking all previously bound device sessions on next request)
     await prisma.user.update({
       where: { id: user.id },
       data: {
@@ -375,61 +426,30 @@ const verifyOTP = async (req, res) => {
       }
     });
 
-    // LOG SECURITY EVENT: DEVICE BINDING UPDATED
     await logAction({
       companyId: user.companyId,
       userId: user.id,
       action: 'DEVICE_BOUND_UPDATED',
-      details: `Employee successfully verified and bound to new device (${deviceId})`,
+      details: `User verified OTP and bound new active device (${deviceId})`,
       ip: req.ip
     });
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role, companyId: user.companyId },
-      process.env.JWT_SECRET,
-      { expiresIn: '30d' }
-    );
-
-    // Set Environment-Aware Cookie
-    const isProd = process.env.NODE_ENV === 'production';
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? 'none' : 'lax',
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
-    });
-
-    // Log Security Event
-    await logAction({
-      companyId: user.companyId,
-      userId: user.id,
-      action: 'DEVICE_REGISTERED',
-      details: `New device authorized: ${deviceId}`,
-      ip: req.ip
-    });
-
-    res.json({
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        companyId: user.companyId,
-        hasPasskey: user.authenticators && user.authenticators.length > 0,
-        expenseEnabled: user.expenseEnabled
-      }
-    });
+    const session = issueDeviceSession(res, user, deviceId);
+    res.json(session);
   } catch (err) {
+    if (err.message === 'JWT_SECRET_MISSING') {
+      return res.status(500).json({ error: 'Authentication service misconfigured' });
+    }
     console.error('OTP Verification Error:', err);
     res.status(500).json({ error: 'Verification failed' });
   }
 };
 
 const reportBug = async (req, res) => {
-  const { category, message } = req.body;
-  if (!message) return res.status(400).json({ error: 'Feedback content is required' });
+  const { category, message } = req.body || {};
+  if (!message || !String(message).trim()) {
+    return res.status(400).json({ error: 'Feedback content is required' });
+  }
 
   try {
     const user = await prisma.user.findUnique({
@@ -439,20 +459,22 @@ const reportBug = async (req, res) => {
 
     if (!user) return res.status(401).json({ error: 'User context not found' });
 
-    // Create a special support ticket with [BUG_REPORT] tag
-    // If Super Admin, use the dedicated System Company cluster
     let targetCompanyId = user.companyId;
-    if (user.role === 'SUPER_ADMIN' && !targetCompanyId) {
-      const systemCompany = await prisma.company.findUnique({ where: { name: 'TwishhSync Global' } });
-      targetCompanyId = systemCompany?.id || 'SYSTEM_MASTER';
+    if (!targetCompanyId) {
+      const systemCompany = await prisma.company.upsert({
+        where: { name: 'TwishhSync Global' },
+        update: {},
+        create: { name: 'TwishhSync Global', status: 'ACTIVE' }
+      });
+      targetCompanyId = systemCompany.id;
     }
 
     const ticket = await prisma.supportTicket.create({
       data: {
         companyId: targetCompanyId,
         userId: user.id,
-        subject: `[GLOBAL_REPORT] ${category || 'System bug'}`,
-        description: message,
+        subject: `[GLOBAL_REPORT] ${xss(category || 'System bug')}`,
+        description: xss(String(message).trim()),
         priority: 'URGENT',
         status: 'OPEN'
       }
@@ -465,7 +487,7 @@ const reportBug = async (req, res) => {
   }
 };
 
-const logout = async (req, res) => {
+const logout = async (_req, res) => {
   const isProd = process.env.NODE_ENV === 'production';
   res.clearCookie('token', {
     httpOnly: true,
@@ -475,13 +497,6 @@ const logout = async (req, res) => {
   });
   res.json({ message: 'Session terminated' });
 };
-
-const {
-  generateRegistrationOptions,
-  verifyRegistrationResponse,
-  generateAuthenticationOptions,
-  verifyAuthenticationResponse,
-} = require('@simplewebauthn/server');
 
 const getRegistrationOptions = async (req, res) => {
   const userId = req.user.id;
@@ -505,8 +520,8 @@ const getRegistrationOptions = async (req, res) => {
       userName: user.email,
       userDisplayName: user.name,
       excludeCredentials: user.authenticators
-        .filter(auth => auth && typeof auth.credentialID === 'string')
-        .map(auth => ({
+        .filter((auth) => auth && typeof auth.credentialID === 'string')
+        .map((auth) => ({
           id: auth.credentialID,
           transports: auth.transports ? auth.transports.split(',') : undefined
         })),
@@ -534,20 +549,15 @@ const verifyPasskeyRegistration = async (req, res) => {
   const body = req.body;
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: userId }
-    });
-
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
 
     const expectedChallenge = user.currentChallenge;
     if (!expectedChallenge) {
       return res.status(400).json({ error: 'No active registration challenge found' });
     }
 
-    const expectedOrigin = process.env.ORIGIN || 'http://localhost:5173';
+    const expectedOrigin = (process.env.ORIGIN || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
     const expectedRPID = process.env.RP_ID || 'localhost';
 
     const verification = await verifyRegistrationResponse({
@@ -558,11 +568,10 @@ const verifyPasskeyRegistration = async (req, res) => {
     });
 
     const { verified, registrationInfo } = verification;
-
     if (verified && registrationInfo) {
       const { credential, credentialDeviceType, credentialBackedUp } = registrationInfo;
       const { id: credentialID, publicKey: credentialPublicKey, counter } = credential;
-      const transports = body.response.transports;
+      const transports = Array.isArray(body?.response?.transports) ? body.response.transports.join(',') : null;
 
       await prisma.authenticator.create({
         data: {
@@ -571,7 +580,7 @@ const verifyPasskeyRegistration = async (req, res) => {
           counter,
           credentialDeviceType,
           credentialBackedUp,
-          transports: transports ? transports.join(',') : null,
+          transports,
           userId: user.id
         }
       });
@@ -593,43 +602,24 @@ const verifyPasskeyRegistration = async (req, res) => {
 
 const getLoginOptions = async (req, res) => {
   const { email } = req.query;
-
   if (!email) {
     return res.status(400).json({ error: 'Email is required to retrieve passkey login options' });
   }
 
   try {
-    const cleanEmail = email.trim().toLowerCase();
-    const digitsOnly = cleanEmail.replace(/\D/g, '');
-    const last10 = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : null;
-
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: cleanEmail },
-          { mobileNumber: cleanEmail },
-          { mobileNumber: digitsOnly },
-          { mobileNumber: { endsWith: last10 || 'UNDEFINED_STRING_MATCH' } }
-        ]
-      },
-      include: { authenticators: true }
-    });
-
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    if (!user.authenticators || user.authenticators.length === 0) {
-      return res.status(400).json({ error: 'No biometric credentials registered for this account. Please sign in with your password first and register a passkey in Settings.' });
+    const user = await findUserByIdentifier(email, { authenticators: true });
+    if (!user || !user.authenticators || user.authenticators.length === 0) {
+      return res.status(400).json({
+        error: 'No biometric credentials available for this account. Sign in with your password first and register a passkey in Settings.'
+      });
     }
 
     const rpID = process.env.RP_ID || 'localhost';
-
     const options = await generateAuthenticationOptions({
       rpID,
       allowCredentials: user.authenticators
-        .filter(auth => auth && typeof auth.credentialID === 'string')
-        .map(auth => ({
+        .filter((auth) => auth && typeof auth.credentialID === 'string')
+        .map((auth) => ({
           id: auth.credentialID,
           transports: auth.transports ? auth.transports.split(',') : undefined
         })),
@@ -650,30 +640,33 @@ const getLoginOptions = async (req, res) => {
 
 const verifyPasskeyLogin = async (req, res) => {
   const { email, credential } = req.body || {};
+  const clientDeviceId = req.body?.deviceId || req.headers['x-device-id'];
 
   if (!email || !credential) {
     return res.status(400).json({ error: 'Missing email or credential body' });
   }
 
   try {
-    const cleanEmail = email.trim().toLowerCase();
-    const digitsOnly = cleanEmail.replace(/\D/g, '');
-    const last10 = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : null;
-
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: cleanEmail },
-          { mobileNumber: cleanEmail },
-          { mobileNumber: digitsOnly },
-          { mobileNumber: { endsWith: last10 || 'UNDEFINED_STRING_MATCH' } }
-        ]
-      },
-      include: { authenticators: true }
+    const user = await findUserByIdentifier(email, {
+      company: true,
+      authenticators: true
     });
+    if (!user) return res.status(401).json({ error: 'Invalid credentials or unregistered passkey' });
 
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
+    const ua = req.headers['user-agent'] || '';
+    const isMobile = /mobile|iphone|ipad|android/i.test(ua);
+    if (user.role === 'EMPLOYEE' && !isMobile && process.env.SECURITY_DISABLED !== 'true') {
+      return res.status(403).json({
+        error: 'Security Protocol: Employee access is restricted to mobile devices only. Please log in from your phone.'
+      });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({ error: 'Your account has been deactivated. Contact your administrator.' });
+    }
+
+    if (user.company?.status === 'SUSPENDED' && user.role !== 'SUPER_ADMIN') {
+      return res.status(403).json({ error: 'Your company access has been suspended by the platform administrator.' });
     }
 
     const expectedChallenge = user.currentChallenge;
@@ -681,13 +674,10 @@ const verifyPasskeyLogin = async (req, res) => {
       return res.status(400).json({ error: 'No active login challenge found' });
     }
 
-    const expectedOrigin = process.env.ORIGIN || 'http://localhost:5173';
+    const expectedOrigin = (process.env.ORIGIN || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
     const expectedRPID = process.env.RP_ID || 'localhost';
 
-    const matchingAuth = user.authenticators.find(
-      auth => auth.credentialID === credential.id
-    );
-
+    const matchingAuth = user.authenticators.find((auth) => auth.credentialID === credential.id);
     if (!matchingAuth) {
       return res.status(400).json({ error: 'No registered credential matches the signature' });
     }
@@ -705,13 +695,10 @@ const verifyPasskeyLogin = async (req, res) => {
     });
 
     const { verified, authenticationInfo } = verification;
-
     if (verified && authenticationInfo) {
-      const { newCounter } = authenticationInfo;
-
       await prisma.authenticator.update({
         where: { id: matchingAuth.id },
-        data: { counter: newCounter }
+        data: { counter: authenticationInfo.newCounter }
       });
 
       await prisma.user.update({
@@ -719,20 +706,13 @@ const verifyPasskeyLogin = async (req, res) => {
         data: { currentChallenge: null }
       });
 
-      const token = jwt.sign(
-        { id: user.id, email: user.email, role: user.role, companyId: user.companyId },
-        process.env.JWT_SECRET,
-        { expiresIn: '30d' }
-      );
-
-      const isProd = process.env.NODE_ENV === 'production';
-      res.cookie('token', token, {
-        httpOnly: true,
-        secure: isProd,
-        sameSite: isProd ? 'none' : 'lax',
-        path: '/',
-        maxAge: 30 * 24 * 60 * 60 * 1000
-      });
+      const bindingResult = await handleDeviceBindingOrOtp({ user, clientDeviceId, req });
+      if (bindingResult.errorStatus) {
+        return res.status(bindingResult.errorStatus).json({ error: bindingResult.error });
+      }
+      if (bindingResult.requireOtp) {
+        return res.json(bindingResult.body);
+      }
 
       await logAction({
         companyId: user.companyId,
@@ -742,22 +722,15 @@ const verifyPasskeyLogin = async (req, res) => {
         ip: req.ip
       });
 
-      return res.json({
-        verified: true,
-        token,
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-          companyId: user.companyId,
-          expenseEnabled: user.expenseEnabled
-        }
-      });
+      const session = issueDeviceSession(res, user, bindingResult.boundDeviceId);
+      return res.json({ verified: true, ...session });
     }
 
     res.status(400).json({ error: 'Passkey verification failed' });
   } catch (err) {
+    if (err.message === 'JWT_SECRET_MISSING') {
+      return res.status(500).json({ error: 'Authentication service misconfigured' });
+    }
     console.error('Passkey Login Verification Error:', err);
     res.status(500).json({ error: 'Internal server error during passkey sign-in' });
   }
@@ -766,9 +739,7 @@ const verifyPasskeyLogin = async (req, res) => {
 const clearPasskeys = async (req, res) => {
   const userId = req.user.id;
   try {
-    await prisma.authenticator.deleteMany({
-      where: { userId }
-    });
+    await prisma.authenticator.deleteMany({ where: { userId } });
     res.json({ message: 'All biometric passkeys removed successfully' });
   } catch (err) {
     console.error('Clear Passkeys Error:', err);
@@ -776,13 +747,172 @@ const clearPasskeys = async (req, res) => {
   }
 };
 
-module.exports = { 
-  login, 
-  getProfile, 
-  updateProfile, 
-  registerCompany, 
-  verifyOTP, 
-  reportBug, 
+const resendOTP = async (req, res) => {
+  const identifier = req.body?.email?.trim().toLowerCase();
+  const deviceId = (req.body?.deviceId || req.headers['x-device-id'] || '').trim();
+  if (!identifier || !deviceId) {
+    return res.status(400).json({ error: 'Account identifier and device ID are required.' });
+  }
+
+  try {
+    const user = await findUserByIdentifier(identifier, { company: true });
+    if (!user) return res.status(404).json({ error: 'Account not found.' });
+    if (user.isActive === false) {
+      return res.status(403).json({ error: 'Your account has been deactivated. Contact your administrator.' });
+    }
+
+    if (user.otpExpiry) {
+      const generatedAt = user.otpExpiry.getTime() - OTP_EXPIRY_MS;
+      const cooldownEnd = generatedAt + OTP_COOLDOWN_MS;
+      if (Date.now() < cooldownEnd) {
+        const secondsLeft = Math.ceil((cooldownEnd - Date.now()) / 1000);
+        return res.status(429).json({
+          error: `Please wait ${secondsLeft} seconds before requesting another verification code.`,
+          retryAfter: secondsLeft
+        });
+      }
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const otpExpiry = new Date(Date.now() + OTP_EXPIRY_MS);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { otpCode: hashOtp(otp), otpExpiry }
+    });
+
+    const sent = await sendOTP(user.email, otp, { purpose: 'DEVICE_VERIFY' });
+    if (!sent) {
+      return res.status(500).json({ error: 'Verification Service Unstable. Please try again later.' });
+    }
+
+    await logAction({
+      companyId: user.companyId,
+      userId: user.id,
+      action: 'OTP_RESENT',
+      details: `Device verification OTP resent (${deviceId})`,
+      ip: req.ip
+    });
+
+    res.json({ message: 'A new verification code has been sent to your email.', cooldownSeconds: OTP_COOLDOWN_MS / 1000 });
+  } catch (err) {
+    console.error('Resend OTP Error:', err);
+    res.status(500).json({ error: 'Failed to resend verification code.' });
+  }
+};
+
+const requestPasswordReset = async (req, res) => {
+  const identifier = req.body?.email?.trim().toLowerCase();
+  if (!identifier) {
+    return res.status(400).json({ error: 'Email or mobile number is required.' });
+  }
+
+  try {
+    const user = await findUserByIdentifier(identifier, { company: true });
+    if (user && user.isActive !== false && !(user.company?.status === 'SUSPENDED' && user.role !== 'SUPER_ADMIN')) {
+      if (user.otpExpiry) {
+        const generatedAt = user.otpExpiry.getTime() - OTP_EXPIRY_MS;
+        const cooldownEnd = generatedAt + OTP_COOLDOWN_MS;
+        if (Date.now() < cooldownEnd) {
+          const secondsLeft = Math.ceil((cooldownEnd - Date.now()) / 1000);
+          return res.status(429).json({
+            error: `Please wait ${secondsLeft} seconds before requesting another reset code.`,
+            retryAfter: secondsLeft
+          });
+        }
+      }
+
+      const otp = crypto.randomInt(100000, 1000000).toString();
+      const otpExpiry = new Date(Date.now() + OTP_EXPIRY_MS);
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { otpCode: hashOtp(otp), otpExpiry }
+      });
+
+      const sent = await sendOTP(user.email, otp, { purpose: 'PASSWORD_RESET' });
+      if (!sent) {
+        return res.status(500).json({ error: 'Mail service temporarily unavailable. Please try again later.' });
+      }
+
+      await logAction({
+        companyId: user.companyId,
+        userId: user.id,
+        action: 'PASSWORD_RESET_OTP_SENT',
+        details: 'Password reset verification code sent to registered email',
+        ip: req.ip
+      });
+    }
+
+    res.json({
+      message: 'If an active account matches that identifier, a 6-digit reset code has been sent to its registered email.'
+    });
+  } catch (err) {
+    console.error('Password Reset Request Error:', err);
+    res.status(500).json({ error: 'Failed to initiate password reset.' });
+  }
+};
+
+const confirmPasswordReset = async (req, res) => {
+  const identifier = req.body?.email?.trim().toLowerCase();
+  const inputOtp = req.body?.otp?.toString().replace(/\D/g, '');
+  const newPassword = String(req.body?.newPassword || '');
+
+  if (!identifier || !inputOtp || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Identifier, 6-digit code, and new password (min 6 chars) are required.' });
+  }
+
+  try {
+    const user = await findUserByIdentifier(identifier, { company: true });
+    if (!user || user.isActive === false || !user.otpCode || !user.otpExpiry) {
+      return res.status(400).json({ error: 'Invalid or expired reset request.' });
+    }
+
+    if (new Date() > user.otpExpiry) {
+      await prisma.user.update({ where: { id: user.id }, data: { otpCode: null, otpExpiry: null } });
+      return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
+    }
+
+    const inputHash = hashOtp(inputOtp);
+    if (!safeEqualHex(user.otpCode, inputHash)) {
+      return res.status(401).json({ error: 'Invalid verification code.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    // Clear deviceId so active tokens are revoked until user signs in on this or a verified device
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        password: hashedPassword,
+        otpCode: null,
+        otpExpiry: null,
+        deviceId: null
+      }
+    });
+
+    await logAction({
+      companyId: user.companyId,
+      userId: user.id,
+      action: 'PASSWORD_RESET_COMPLETED',
+      details: 'Password reset via email OTP; existing device bindings cleared',
+      ip: req.ip
+    });
+
+    res.json({ message: 'Password updated successfully. You can now sign in with your new password.' });
+  } catch (err) {
+    console.error('Password Reset Confirm Error:', err);
+    res.status(500).json({ error: 'Failed to reset password.' });
+  }
+};
+
+module.exports = {
+  login,
+  getProfile,
+  updateProfile,
+  registerCompany,
+  verifyOTP,
+  resendOTP,
+  requestPasswordReset,
+  confirmPasswordReset,
+  reportBug,
   logout,
   getRegistrationOptions,
   verifyPasskeyRegistration,
@@ -790,4 +920,3 @@ module.exports = {
   verifyPasskeyLogin,
   clearPasskeys
 };
-

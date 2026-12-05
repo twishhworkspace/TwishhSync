@@ -10,7 +10,7 @@ import AmbientBackground from '../components/AmbientBackground';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useToast } from '../context/ToastContext';
 
-const LandingView = ({ onLogin, onSignup, onShowPrivacy, onShowTerms }) => {
+const LandingView = ({ onLogin, onSignup }) => {
     const { isInstallable, installPWA } = usePWAInstall();
     const isStandalone = typeof window !== 'undefined' && (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true);
     const { showToast } = useToast();

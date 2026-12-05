@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import axios from '../api/axios';
 import { 
-    History, MapPin, Loader2, Fingerprint, LogOut, Navigation, X, Bell, Info, Calendar, AlertCircle, WifiOff, RefreshCw, Trash2
+    History, MapPin, Loader2, Fingerprint, LogOut, Navigation, X, Info, Calendar, AlertCircle, WifiOff, RefreshCw, Trash2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -9,7 +9,6 @@ import RadarSystem from '../components/RadarSystem';
 import Skeleton from '../components/Skeleton';
 import { motion, AnimatePresence } from 'framer-motion';
 
-import { useOfflineSync } from '../hooks/useOfflineSync';
 import { offlineStore } from '../utils/offlineStore';
 
 const getLocationWithFallback = () => {
@@ -48,7 +47,7 @@ const getLocationWithFallback = () => {
     });
 };
 
-const PunchTerminal = ({ setView }) => {
+const PunchTerminal = () => {
     const { user } = useAuth();
     const { showToast } = useToast();
     const [status, setStatus] = useState(null);
@@ -62,18 +61,11 @@ const PunchTerminal = ({ setView }) => {
     const [notices, setNotices] = useState([]);
     const [lastAutoCheckout, setLastAutoCheckout] = useState(null);
     const [showReasonModal, setShowReasonModal] = useState(false);
-    const [showLeaveModal, setShowLeaveModal] = useState(false);
-    const [leaveDates, setLeaveDates] = useState({ start: '', end: '' });
-    const [leaveReason, setLeaveReason] = useState('');
+    const [pendingConfirm, setPendingConfirm] = useState(null); // null | { type: 'clear-all' } | { type: 'delete-item', id }
 
     const [pendingPunches, setPendingPunches] = useState([]);
     const [showSyncDrawer, setShowSyncDrawer] = useState(false);
     const [syncingOffline, setSyncingOffline] = useState(false);
-
-    const { syncPendingPunches } = useOfflineSync(() => {
-        fetchPendingPunches();
-        fetchS();
-    });
 
     const fetchPendingPunches = async () => {
         try {
@@ -91,39 +83,45 @@ const PunchTerminal = ({ setView }) => {
         }
         setSyncingOffline(true);
         try {
-            await syncPendingPunches();
+            const queue = await offlineStore.getPendingPunches();
+            for (const item of queue) {
+                try {
+                    const endpoint = item.type === 'check-in' ? 'attendance/check-in' :
+                                    item.type === 'check-out' ? 'attendance/check-out' :
+                                    'out-location/submit';
+                    await axios.post(endpoint, { ...item.payload, offlineTimestamp: item.timestamp });
+                    await offlineStore.deletePendingPunch(item.id);
+                } catch (err) {
+                    const st = err.response?.status;
+                    if (st >= 400 && st < 500 && st !== 401 && st !== 429) {
+                        await offlineStore.deletePendingPunch(item.id);
+                        continue;
+                    }
+                    throw err;
+                }
+            }
             await fetchPendingPunches();
             await fetchS();
+            showToast("Offline queue synchronized.", "success");
         } catch (err) {
-            showToast("Manual sync failed.", "error");
+            showToast(err.response?.data?.error || "Manual sync failed.", "error");
         } finally {
             setSyncingOffline(false);
         }
     };
 
     const handleClearQueue = async () => {
-        if (window.confirm("Are you sure you want to clear all offline pending actions? This cannot be undone.")) {
-            try {
-                await offlineStore.clearQueue();
-                await fetchPendingPunches();
-                showToast("Pending punches queue cleared.", "success");
-            } catch (err) {
-                showToast("Failed to clear queue.", "error");
-            }
+        try {
+            await offlineStore.clearQueue();
+            await fetchPendingPunches();
+            setPendingConfirm(null);
+            showToast("Pending punches queue cleared.", "success");
+        } catch (err) {
+            showToast("Failed to clear queue.", "error");
         }
     };
 
-    useEffect(() => {
-        const handleStatus = () => setIsOnline(navigator.onLine);
-        window.addEventListener('online', handleStatus);
-        window.addEventListener('offline', handleStatus);
-        return () => {
-            window.removeEventListener('online', handleStatus);
-            window.removeEventListener('offline', handleStatus);
-        };
-    }, []);
-
-    const fetchS = async () => { 
+    const fetchS = useCallback(async () => { 
         if (!navigator.onLine) {
             setLoading(false);
             setRefreshing(false);
@@ -142,23 +140,48 @@ const PunchTerminal = ({ setView }) => {
                     setLastAutoCheckout(lastRecord);
                     setShowReasonModal(true);
                 }
-            } catch (hErr) { console.error('Compliance handshake bypassed'); }
-        } 
+            } catch (hErr) {
+                console.error('Compliance handshake bypassed', hErr);
+            }
+        } catch (err) {
+            console.error('Status sync failed:', err);
+            showToast(err.response?.data?.error || 'Failed to load attendance status.', 'error');
+        }
         finally { setLoading(false); setRefreshing(false); } 
-    };
+    }, [showToast]);
 
-    const fetchNotices = async () => {
+    const fetchNotices = useCallback(async () => {
         try {
             const r = await axios.get('attendance/notices');
             setNotices(r.data);
-        } catch (err) { console.error('Notice sync error'); }
-    };
+        } catch (err) {
+            console.error('Notice sync error', err);
+        }
+    }, []);
+
+    useEffect(() => {
+        const handleStatus = () => {
+            setIsOnline(navigator.onLine);
+            if (navigator.onLine) {
+                setTimeout(() => {
+                    fetchPendingPunches();
+                    fetchS();
+                }, 800);
+            }
+        };
+        window.addEventListener('online', handleStatus);
+        window.addEventListener('offline', handleStatus);
+        return () => {
+            window.removeEventListener('online', handleStatus);
+            window.removeEventListener('offline', handleStatus);
+        };
+    }, [fetchS]);
 
     useEffect(() => { 
         fetchS(); 
         fetchNotices();
         fetchPendingPunches();
-    }, []);
+    }, [fetchS, fetchNotices]);
 
     const handleReasonSubmit = async (e) => {
         e.preventDefault();
@@ -288,11 +311,12 @@ const PunchTerminal = ({ setView }) => {
                 </h3>
                 
 
-                {/* Greetings (Today's Notices Only) */}
+                {/* Greetings (Today's Notices Only in IST) */}
                 {notices.length > 0 && !loading && (() => {
-                    const todayStr = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD
+                    const fmtIST = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+                    const todayStr = fmtIST(new Date());
                     const todayNotices = notices.filter(n => {
-                        const nDate = n.scheduledDate ? n.scheduledDate.split('T')[0] : n.createdAt.split('T')[0];
+                        const nDate = fmtIST(n.scheduledDate || n.createdAt);
                         return nDate === todayStr;
                     });
 
@@ -535,53 +559,7 @@ const PunchTerminal = ({ setView }) => {
                 </div>
             )}
 
-            {showLeaveModal && (
-                <div className="modal-overlay">
-                    <div className="modal-content w-[400px]">
-                        <button className="close-btn" onClick={() => setShowLeaveModal(false)}><X size={18} /></button>
-                        <h3 className="italic font-black uppercase mb-4 text-violet-500">Leave Permission</h3>
-                        <p className="text-[10px] font-bold text-slate-500 mb-8 uppercase tracking-widest leading-relaxed">Request official leave. This will be sent to admin for approval.</p>
-                        <form onSubmit={handleLeaveRequest} className="space-y-6">
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="label-proto">Start Date</label>
-                                    <input 
-                                        type="date"
-                                        value={leaveDates.start}
-                                        onChange={(e) => setLeaveDates(prev => ({ ...prev, start: e.target.value }))}
-                                        required
-                                        className="w-full bg-black/40 border-b-2 border-slate-800 p-2 text-white font-bold text-[10px] uppercase outline-none"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="label-proto">End Date</label>
-                                    <input 
-                                        type="date"
-                                        value={leaveDates.end}
-                                        onChange={(e) => setLeaveDates(prev => ({ ...prev, end: e.target.value }))}
-                                        required
-                                        className="w-full bg-black/40 border-b-2 border-slate-800 p-2 text-white font-bold text-[10px] uppercase outline-none"
-                                    />
-                                </div>
-                            </div>
-                            <div>
-                                <label className="label-proto">Reason for Leave</label>
-                                <textarea 
-                                    value={leaveReason}
-                                    onChange={(e) => setLeaveReason(e.target.value)}
-                                    placeholder="Enter reason (e.g. Family emergency, Sick leave)" 
-                                    required 
-                                    className="w-full bg-black/40 border-b-2 border-slate-800 p-4 text-white font-bold text-xs uppercase outline-none h-24 resize-none"
-                                />
-                            </div>
-                            <button className="btn-primary mt-4" disabled={isSubmitting}>
-                                {isSubmitting ? <Loader2 className="animate-spin mx-auto" /> : 'SUBMIT REQUEST'}
-                            </button>
-                        </form>
-                    </div>
-                </div>
-            )}
-             {showSyncDrawer && (
+            {showSyncDrawer && (
                 <div className="modal-overlay z-[250]">
                     <div className="modal-content w-[450px]">
                         <button className="close-btn" onClick={() => setShowSyncDrawer(false)}><X size={18} /></button>
@@ -612,12 +590,7 @@ const PunchTerminal = ({ setView }) => {
                                             )}
                                         </div>
                                         <button 
-                                            onClick={async () => {
-                                                if (window.confirm("Delete this queued item?")) {
-                                                    await offlineStore.deletePendingPunch(item.id);
-                                                    fetchPendingPunches();
-                                                }
-                                            }}
+                                            onClick={() => setPendingConfirm({ type: 'delete-item', id: item.id })}
                                             className="p-2 text-slate-500 hover:text-rose-500 transition-colors cursor-pointer"
                                             title="Delete from Queue"
                                         >
@@ -642,12 +615,52 @@ const PunchTerminal = ({ setView }) => {
                                 SYNC QUEUE
                             </button>
                             <button 
-                                onClick={handleClearQueue}
+                                onClick={() => setPendingConfirm({ type: 'clear-all' })}
                                 disabled={pendingPunches.length === 0}
                                 className="px-5 border border-white/10 rounded-2xl text-slate-400 hover:text-rose-500 hover:border-rose-500/30 transition-colors cursor-pointer"
                                 title="Clear Queue"
                             >
                                 <Trash2 size={16} />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {pendingConfirm && (
+                <div className="modal-overlay z-[300]">
+                    <div className="modal-content w-[400px] text-center">
+                        <h3 className="italic font-black text-xl uppercase text-white mb-3">
+                            {pendingConfirm.type === 'clear-all' ? 'Clear Offline Queue?' : 'Delete Queued Punch?'}
+                        </h3>
+                        <p className="text-[11px] font-bold text-slate-400 leading-relaxed mb-8">
+                            {pendingConfirm.type === 'clear-all'
+                                ? 'All pending offline attendance actions will be permanently removed.'
+                                : 'This pending offline punch record will be removed from this device.'}
+                        </p>
+                        <div className="flex gap-4">
+                            <button
+                                type="button"
+                                onClick={() => setPendingConfirm(null)}
+                                className="flex-1 py-3 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={async () => {
+                                    if (pendingConfirm.type === 'clear-all') {
+                                        await handleClearQueue();
+                                    } else {
+                                        await offlineStore.deletePendingPunch(pendingConfirm.id);
+                                        setPendingConfirm(null);
+                                        fetchPendingPunches();
+                                        showToast("Queued item removed.", "info");
+                                    }
+                                }}
+                                className="flex-1 py-3 bg-rose-600 hover:bg-rose-500 rounded-xl text-[10px] font-black uppercase tracking-widest text-white"
+                            >
+                                Confirm Delete
                             </button>
                         </div>
                     </div>

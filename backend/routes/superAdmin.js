@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-console.log("[MOUNT] SUPER-ADMIN ROUTES INITIALIZING...");
 const { adminActionLimiter } = require('../middleware/rateLimiters');
 const { authenticateToken } = require('../middleware/auth');
 const { isSuperAdmin } = require('../middleware/isSuperAdmin');
@@ -22,6 +21,7 @@ const {
 // All routes here require Master Control Authorization
 router.use(authenticateToken);
 router.use(isSuperAdmin);
+router.use(adminActionLimiter);
 
 router.get('/stats', getGlobalStats);
 router.get('/companies', getAllCompanies);

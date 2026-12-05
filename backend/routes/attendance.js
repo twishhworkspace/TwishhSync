@@ -4,11 +4,11 @@ const { checkIn, checkOut, getStatus, verifyLocation, getHistory, logMissedCheck
 const { dataSubmissionLimiter } = require('../middleware/rateLimiters');
 const { authenticateToken } = require('../middleware/auth');
 
-const { validate, checkInSchema, checkOutSchema } = require('../utils/validators');
+const { validate, checkInSchema, checkOutSchema, verifyLocationSchema } = require('../utils/validators');
 
 router.post('/check-in', authenticateToken, dataSubmissionLimiter, validate(checkInSchema), checkIn);
 router.post('/check-out', authenticateToken, dataSubmissionLimiter, validate(checkOutSchema), checkOut);
-router.post('/verify', authenticateToken, verifyLocation);
+router.post('/verify', authenticateToken, validate(verifyLocationSchema), verifyLocation);
 router.get('/status', authenticateToken, getStatus);
 router.get('/history', authenticateToken, getHistory);
 router.post('/log-missed-checkout-reason', authenticateToken, dataSubmissionLimiter, logMissedCheckoutReason);

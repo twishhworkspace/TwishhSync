@@ -1,33 +1,66 @@
 const axios = require('axios');
 
 /**
- * Sends an email by calling the Vercel Mail Bridge.
- * This bypasses Render's SMTP blocks by routing mail through Vercel.
+ * Sends an OTP email via the Vercel Mail Bridge (primary for Render),
+ * with optional direct SMTP fallback if nodemailer + SMTP_* are configured locally.
+ * @param {string} email
+ * @param {string} otp
+ * @param {{ purpose?: 'DEVICE_VERIFY' | 'PASSWORD_RESET' }} [options]
  */
-const sendOTP = async (email, otp) => {
+const sendOTP = async (email, otp, options = {}) => {
+  const purpose = options.purpose || 'DEVICE_VERIFY';
+
+  if (process.env.FRONTEND_URL && process.env.MAIL_BRIDGE_KEY) {
     try {
-        console.log(`[AUTH_SERVICE] Routing OTP through Vercel Bridge for ${email}`);
+      const base = process.env.FRONTEND_URL.replace(/\/+$/, '');
+      const bridgeUrl = `${base}/api/send-otp`;
+      const response = await axios.post(
+        bridgeUrl,
+        {
+          email,
+          otp,
+          purpose,
+          bridgeKey: process.env.MAIL_BRIDGE_KEY
+        },
+        { timeout: 10000 }
+      );
 
-        const bridgeUrl = `${process.env.FRONTEND_URL}/api/send-otp`;
-        
-        const response = await axios.post(bridgeUrl, {
-            email,
-            otp,
-            bridgeKey: process.env.MAIL_BRIDGE_KEY
-        });
-
-        if (response.data.success) {
-            console.log(`[AUTH_SERVICE] Email sent successfully via Vercel Bridge`);
-            return true;
-        }
-        
-        throw new Error(response.data.error || 'Unknown Bridge Error');
+      if (response.data?.success) {
+        return true;
+      }
+      throw new Error(response.data?.error || 'Unknown Bridge Error');
     } catch (error) {
-        console.error('[AUTH_SERVICE] Mail Bridge Failed:', error.response?.data || error.message);
-        // Fallback: Still log the OTP so it can be found in Render logs
-        console.log(`[FALLBACK] OTP for ${email} is ${otp}`);
-        return false;
+      console.error('[AUTH_SERVICE] Mail Bridge Failed:', error.response?.data || error.message);
     }
+  }
+
+  // Optional direct SMTP fallback when SMTP_HOST/USER/PASS are set and nodemailer is available
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    try {
+      const nodemailer = require('nodemailer');
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: parseInt(process.env.SMTP_PORT || '465', 10),
+        secure: process.env.SMTP_SECURE !== 'false',
+        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+      });
+
+      const isReset = purpose === 'PASSWORD_RESET';
+      await transporter.sendMail({
+        from: `"TwishhSync Security" <${process.env.SMTP_USER}>`,
+        to: email,
+        subject: isReset ? 'Reset Your Password - TwishhSync' : 'Verify Your New Device - TwishhSync',
+        text: `Your TwishhSync verification code is ${otp}. This code expires in 15 minutes.`
+      });
+      return true;
+    } catch (smtpErr) {
+      console.error('[AUTH_SERVICE] Direct SMTP fallback failed:', smtpErr.message);
+    }
+  } else {
+    console.error('[AUTH_SERVICE] FRONTEND_URL or MAIL_BRIDGE_KEY missing.');
+  }
+
+  return false;
 };
 
 module.exports = { sendOTP };

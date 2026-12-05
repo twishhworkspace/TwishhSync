@@ -1,16 +1,15 @@
 const rateLimit = require('express-rate-limit');
-const { logAction } = require('../utils/logger');
 
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100, // Production threshold
+  max: 500, // Accommodates dashboard polling and shared NAT while bounding abuse
   skip: () => process.env.SECURITY_DISABLED === 'true',
   message: { error: 'Too many requests from this IP. Please try again later.' }
 });
 
 const strictAuthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300, // Increased to accommodate shared network environments (e.g. office NAT)
+  max: 60, // Strict auth threshold while supporting shared office NAT
   skip: () => process.env.SECURITY_DISABLED === 'true',
   handler: (req, res, next, options) => {
       console.log(`[SECURITY] BRUTE-FORCE ATTEMPT DETECTED - IP: ${req.ip}`);

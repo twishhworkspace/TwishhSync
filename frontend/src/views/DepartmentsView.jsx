@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import axios from '../api/axios';
 import { History, MoreVertical, Edit2, Trash2, X, Loader2 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
@@ -17,7 +17,7 @@ const DepartmentsView = () => {
     const [confirmDelete, setConfirmDelete] = useState(null);
     const { showToast } = useToast();
 
-    const fetchD = async () => { 
+    const fetchD = useCallback(async () => { 
         if (!isAdmin) return;
         setRefreshing(true);
         try { 
@@ -27,11 +27,11 @@ const DepartmentsView = () => {
             console.error('Department telemetry failure:', err);
             showToast("Unable to load departments.", "error");
         } finally { setLoading(false); setRefreshing(false); } 
-    };
+    }, [isAdmin, showToast]);
 
     useEffect(() => { 
-        if (isAdmin) fetchD(); 
-    }, [isAdmin]);
+        fetchD(); 
+    }, [fetchD]);
 
     const handleDelete = async (id) => {
         try {
@@ -114,7 +114,7 @@ const DepartmentsView = () => {
                             }
                         }}>
                             <label className="label-proto">Department Name</label>
-                            <input name="c" placeholder="E.g. TOKYO_CORE" required autoComplete="off" />
+                            <input name="c" placeholder="E.g. Operations" required autoComplete="off" />
                             <button className="btn-primary mt-6">SAVE DEPARTMENT</button>
                         </form>
                     </div>

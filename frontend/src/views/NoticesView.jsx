@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from '../api/axios';
 import { 
     Bell, 
@@ -19,6 +19,7 @@ const NoticesView = () => {
     const [notices, setNotices] = useState([]);
     const [loading, setLoading] = useState(true);
     const [showAddModal, setShowAddModal] = useState(false);
+    const [confirmDeleteId, setConfirmDeleteId] = useState(null);
     const [isSaving, setIsSaving] = useState(false);
     
     const [formData, setFormData] = useState({
@@ -28,7 +29,7 @@ const NoticesView = () => {
         scheduledDate: ''
     });
 
-    const fetchNotices = async () => {
+    const fetchNotices = useCallback(async () => {
         setLoading(true);
         try {
             const res = await axios.get('admin/notices');
@@ -38,36 +39,39 @@ const NoticesView = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [showToast]);
 
     useEffect(() => {
         fetchNotices();
-    }, []);
+    }, [fetchNotices]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setIsSaving(true);
         try {
-            await axios.post('admin/notices', formData);
+            await axios.post('admin/notices', {
+                ...formData,
+                scheduledDate: formData.scheduledDate || undefined
+            });
             showToast("Communication Broadcasted Successfully", "success");
             setShowAddModal(false);
             setFormData({ title: '', message: '', type: 'NOTICE', scheduledDate: '' });
             fetchNotices();
         } catch (err) {
-            showToast("Signal Interrupted: Failed to broadcast", "error");
+            showToast(err.response?.data?.error || "Signal Interrupted: Failed to broadcast", "error");
         } finally {
             setIsSaving(false);
         }
     };
 
     const handleDelete = async (id) => {
-        if (!window.confirm("Retract this notice from the ecosystem?")) return;
         try {
             await axios.delete(`admin/notices/${id}`);
             showToast("Communication Retracted", "info");
+            setConfirmDeleteId(null);
             fetchNotices();
         } catch (err) {
-            showToast("Failed to retract communication", "error");
+            showToast(err.response?.data?.error || "Failed to retract communication", "error");
         }
     };
 
@@ -110,8 +114,8 @@ const NoticesView = () => {
                             notice.type === 'HOLIDAY' ? 'border-l-emerald-500' : 'border-l-violet-500'
                         }`}>
                             <button 
-                                onClick={() => handleDelete(notice.id)}
-                                className="absolute top-6 right-6 p-2 text-slate-700 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-all"
+                                onClick={() => setConfirmDeleteId(notice.id)}
+                                className="absolute top-6 right-6 p-2 text-slate-500 hover:text-rose-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
                             >
                                 <Trash2 size={16} />
                             </button>
@@ -210,6 +214,33 @@ const NoticesView = () => {
                                 {isSaving ? <Loader2 className="animate-spin mx-auto" /> : 'DEPLOY BROADCAST'}
                             </button>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {confirmDeleteId && (
+                <div className="modal-overlay z-[2000]">
+                    <div className="modal-content w-[400px] text-center">
+                        <h3 className="italic font-black text-xl uppercase text-white mb-3">Retract Notice?</h3>
+                        <p className="text-[11px] font-bold text-slate-400 leading-relaxed mb-8">
+                            This announcement or holiday notice will be removed from all employee dashboards.
+                        </p>
+                        <div className="flex gap-4">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="flex-1 py-3 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleDelete(confirmDeleteId)}
+                                className="flex-1 py-3 bg-rose-600 hover:bg-rose-500 rounded-xl text-[10px] font-black uppercase tracking-widest text-white"
+                            >
+                                Retract
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

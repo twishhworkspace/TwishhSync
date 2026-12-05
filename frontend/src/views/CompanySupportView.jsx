@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from '../api/axios';
-import { Loader2, MessageSquare, Send, Plus, ChevronRight, User, Shield } from 'lucide-react';
+import { Loader2, MessageSquare, Plus, ChevronRight, User, Shield, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useToast } from '../context/ToastContext';
 
@@ -8,6 +8,7 @@ const CompanySupportView = () => {
     const [tickets, setTickets] = useState([]);
     const [loading, setLoading] = useState(true);
     const [showNewModal, setShowNewModal] = useState(false);
+    const [selectedTicket, setSelectedTicket] = useState(null);
     const [subject, setSubject] = useState('');
     const [description, setDescription] = useState('');
     const [priority, setPriority] = useState('NORMAL');
@@ -33,7 +34,7 @@ const CompanySupportView = () => {
             setSubject(''); setDescription('');
             fetchTickets();
         } catch (err) {
-            showToast("Transmission Error", "error");
+            showToast(err.response?.data?.error || "Transmission Error", "error");
         } finally { setSending(false); }
     };
 
@@ -61,7 +62,8 @@ const CompanySupportView = () => {
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: i * 0.05 }}
-                        className="glass-panel p-8 group hover:border-violet-500/20 transition-all cursor-default relative overflow-hidden"
+                        onClick={() => setSelectedTicket(t)}
+                        className="glass-panel p-8 group hover:border-violet-500/30 transition-all cursor-pointer relative overflow-hidden"
                     >
                         <div className="absolute top-0 right-0 p-6">
                              <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded ${t.status === 'OPEN' ? 'bg-amber-500 text-black' : 'bg-emerald-500 text-black'}`}>
@@ -92,11 +94,67 @@ const CompanySupportView = () => {
                 ) : (
                     <div className="col-span-2 p-20 text-center opacity-20 border-2 border-dashed border-white/5 rounded-3xl">
                         <Shield size={48} className="mx-auto mb-6" />
-                        <h4 className="text-xl font-black uppercase italic italic">No active support nodes.</h4>
+                        <h4 className="text-xl font-black uppercase italic">No active support nodes.</h4>
                         <p className="text-[10px] font-bold uppercase tracking-[0.4em] mt-2">Platform secure and operating at nominal capacity.</p>
                     </div>
                 )}
             </div>
+
+            {/* Ticket Details & Replies Modal */}
+            <AnimatePresence>
+                {selectedTicket && (
+                    <div className="modal-overlay z-[10000]">
+                        <motion.div
+                            initial={{ scale: 0.95, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.95, opacity: 0 }}
+                            className="modal-content w-[620px] p-10 max-h-[85vh] overflow-y-auto custom-scrollbar"
+                        >
+                            <div className="flex justify-between items-start mb-6">
+                                <div>
+                                    <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded ${selectedTicket.status === 'OPEN' ? 'bg-amber-500 text-black' : 'bg-emerald-500 text-black'}`}>
+                                        {selectedTicket.status}
+                                    </span>
+                                    <h3 className="italic font-black text-xl uppercase text-white mt-3">{selectedTicket.subject}</h3>
+                                    <p className="text-[9px] font-black uppercase text-slate-500 mt-1">
+                                        {selectedTicket.priority} PRIORITY • {new Date(selectedTicket.createdAt).toLocaleString('en-GB')}
+                                    </p>
+                                </div>
+                                <button onClick={() => setSelectedTicket(null)} className="close-btn"><X size={18} /></button>
+                            </div>
+
+                            <div className="p-5 bg-white/5 border border-white/5 rounded-2xl mb-6">
+                                <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">{selectedTicket.description}</p>
+                            </div>
+
+                            <div className="space-y-3">
+                                <h4 className="text-[9px] font-black uppercase tracking-widest text-slate-500">
+                                    Master Control Replies ({selectedTicket.replies?.length || 0})
+                                </h4>
+                                {Array.isArray(selectedTicket.replies) && selectedTicket.replies.length > 0 ? (
+                                    selectedTicket.replies.map((rep) => (
+                                        <div key={rep.id} className="p-4 rounded-xl bg-violet-600/10 border border-violet-500/20">
+                                            <div className="flex justify-between items-center mb-1.5">
+                                                <span className="text-[9px] font-black uppercase text-violet-400">
+                                                    {rep.isAdmin ? 'Master Control' : (rep.user?.name || 'Support')}
+                                                </span>
+                                                <span className="text-[8px] font-mono text-slate-500">
+                                                    {new Date(rep.createdAt).toLocaleString('en-GB')}
+                                                </span>
+                                            </div>
+                                            <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{rep.message}</p>
+                                        </div>
+                                    ))
+                                ) : (
+                                    <p className="text-[10px] font-bold text-slate-600 uppercase italic py-4 text-center border border-dashed border-white/5 rounded-xl">
+                                        Awaiting Master Control response.
+                                    </p>
+                                )}
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
 
             {/* New Ticket Modal */}
             <AnimatePresence>

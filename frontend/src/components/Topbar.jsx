@@ -20,7 +20,7 @@ import axios from '../api/axios';
 import { useState, useEffect } from 'react';
 
 const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalSearch }) => {
-    const isOnline = navigator.onLine;
+    const [isOnline, setIsOnline] = useState(navigator.onLine);
     const [notifications, setNotifications] = useState([]);
     
     const [employees, setEmployees] = useState([]);
@@ -30,8 +30,22 @@ const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalS
     const [showProfileCard, setShowProfileCard] = useState(false);
     
     useEffect(() => {
+        const handleOnline = () => setIsOnline(true);
+        const handleOffline = () => setIsOnline(false);
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+        return () => {
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
+        };
+    }, []);
+
+    useEffect(() => {
         const fetchData = async () => {
             try {
+                if (user?.role === 'SUPER_ADMIN') {
+                    return;
+                }
                 if (user?.role !== 'EMPLOYEE') {
                     const empRes = await axios.get('admin/employees');
                     setEmployees(empRes.data);
@@ -70,7 +84,14 @@ const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalS
         'requests': 'Pending Approvals',
         'support': 'Get Support',
         'terminal': 'Mark Attendance',
-        'settings': 'Account Settings'
+        'my-history': 'My Attendance History',
+        'settings': 'Account Settings',
+        'notices': 'Notices & Holidays',
+        'master-dashboard': 'Master Control',
+        'master-companies': 'Companies Registry',
+        'support-hub': 'Support Hub',
+        'broadcasts': 'System Broadcasts',
+        'master-profile': 'Master Admin Profile'
     };
 
     return (
@@ -92,7 +113,7 @@ const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalS
                 
                 <div className="hidden md:block h-8 w-[1px] bg-white/5 mx-2" />
 
-                {user?.role !== 'EMPLOYEE' && (
+                {user?.role !== 'EMPLOYEE' && user?.role !== 'SUPER_ADMIN' && (
                     <div className="relative group">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-600 group-hover:text-violet-500 transition-colors" size={14} />
                         <input 
@@ -164,6 +185,7 @@ const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalS
                 </div>
 
                 {/* Bell Icon Relocated to Right for Better UX */}
+                {user?.role !== 'SUPER_ADMIN' && (
                 <div className="relative">
                     <button 
                         onClick={handleOpenHistory}
@@ -177,6 +199,7 @@ const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalS
                         )}
                     </button>
                 </div>
+                )}
 
                 {/* User Snapshot */}
                 <div 

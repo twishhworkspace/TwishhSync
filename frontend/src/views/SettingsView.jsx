@@ -14,6 +14,8 @@ const SettingsView = () => {
     const [registeringPasskey, setRegisteringPasskey] = useState(false);
     const [clearingPasskey, setClearingPasskey] = useState(false);
 
+    const [confirmClearPasskeys, setConfirmClearPasskeys] = useState(false);
+
     const isAdmin = user?.role === 'ADMIN' || user?.role === 'COMPANY_ADMIN' || user?.role === 'SUPER_ADMIN';
     const hasPasskey = user?.authenticators && user.authenticators.length > 0;
 
@@ -50,7 +52,7 @@ const SettingsView = () => {
             showToast("Profile updated successfully.", "success");
             await refreshUser();
         } catch(err) { 
-            // Handled by AxiosInterceptor
+            showToast(err.response?.data?.error || "Operation failed. Please check your details.", "error");
         } finally { 
             setLoading(false); 
         }
@@ -66,7 +68,7 @@ const SettingsView = () => {
             });
             showToast("Company settings updated.", "success");
         } catch(err) { 
-            // Handled by AxiosInterceptor
+            showToast(err.response?.data?.error || "Operation failed. Please check your details.", "error");
         } finally { 
             setLoading(false); 
         }
@@ -94,13 +96,11 @@ const SettingsView = () => {
     };
 
     const handleClearPasskeys = async () => {
-        if (!window.confirm("Are you sure you want to remove all registered biometric passkeys for this account? This will disable biometric sign-in until you register again.")) {
-            return;
-        }
         setClearingPasskey(true);
         try {
             await axios.delete('auth/passkey/clear');
             await refreshUser();
+            setConfirmClearPasskeys(false);
             showToast("All biometric passkeys cleared successfully.", "success");
         } catch (err) {
             console.error('WebAuthn Clear Error:', err);
@@ -162,7 +162,7 @@ const SettingsView = () => {
                                         {registeringPasskey ? <Loader2 className="animate-spin size-4" /> : 'Add Device'}
                                     </button>
                                     <button 
-                                        onClick={handleClearPasskeys} 
+                                        onClick={() => setConfirmClearPasskeys(true)} 
                                         disabled={registeringPasskey || clearingPasskey} 
                                         className="flex-1 sm:flex-initial py-3 px-6 text-[10px] uppercase font-black italic border border-rose-500/20 text-rose-500 hover:bg-rose-500/10 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
                                     >
@@ -183,6 +183,25 @@ const SettingsView = () => {
                 </div>
             </div>
 
+            <div className="glass-panel w-full border-blue-500/10">
+                <h3 className="italic font-black text-2xl uppercase tracking-tighter mb-2">Bound Hardware Device</h3>
+                <p className="text-[10px] font-black uppercase text-slate-700 tracking-[0.2em] mb-8">Single-device session protection & Email OTP verification</p>
+                <div className="bg-black/20 p-6 rounded-2xl border border-white/5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                            <p className="text-[9px] font-black uppercase text-slate-500 tracking-widest mb-1">Active Bound Device ID</p>
+                            <p className="font-mono text-xs text-white break-all">{user?.deviceId || localStorage.getItem('twishh_device_id') || 'Pending First Bind'}</p>
+                        </div>
+                        <span className="status-pill text-emerald-400 border-emerald-500/20 bg-emerald-500/10 shrink-0">
+                            {user?.deviceId ? 'DEVICE LOCKED' : 'BOUND ON THIS DEVICE'}
+                        </span>
+                    </div>
+                    <p className="text-[10px] font-bold text-slate-500 leading-relaxed uppercase tracking-tight">
+                        Your session remains signed in on this hardware until you log out or sign in from a new device. Logging in on a new device requires an email OTP and automatically signs out the old device.
+                    </p>
+                </div>
+            </div>
+
             {isAdmin && (
                 <div className="glass-panel w-full border-violet-500/10">
                     <h3 className="italic font-black text-2xl uppercase tracking-tighter mb-2">Company Configuration</h3>
@@ -197,6 +216,34 @@ const SettingsView = () => {
                             </button>
                         </form>
                     )}
+                </div>
+            )}
+
+            {confirmClearPasskeys && (
+                <div className="modal-overlay z-[2000]">
+                    <div className="modal-content w-[420px] text-center">
+                        <h3 className="italic font-black text-xl uppercase text-white mb-3">Remove Biometric Passkeys?</h3>
+                        <p className="text-[11px] font-bold text-slate-400 leading-relaxed mb-8">
+                            This will remove all registered passkeys for your account until you register a device again.
+                        </p>
+                        <div className="flex gap-4">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmClearPasskeys(false)}
+                                className="flex-1 py-3 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleClearPasskeys}
+                                disabled={clearingPasskey}
+                                className="flex-1 py-3 bg-rose-600 hover:bg-rose-500 rounded-xl text-[10px] font-black uppercase tracking-widest text-white"
+                            >
+                                {clearingPasskey ? <Loader2 className="animate-spin mx-auto size-4" /> : 'Remove All'}
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
         </div>

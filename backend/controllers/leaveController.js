@@ -1,12 +1,25 @@
 const xss = require('xss');
 const prisma = require('../db');
+const { getAttendanceDayStart, getAttendanceDayEnd, IST_OFFSET } = require('../utils/timezone');
 
 const submitLeaveRequest = async (req, res) => {
-  const { startDate, endDate, reason } = req.body;
+  const { startDate, endDate, reason } = req.body || {};
   const userId = req.user.id;
 
-  if (!startDate || !endDate || !reason) {
+  if (!startDate || !endDate || !reason || !String(reason).trim()) {
     return res.status(400).json({ error: 'Start date, end date, and reason are required.' });
+  }
+
+  const parsedStart = new Date(startDate);
+  const parsedEnd = new Date(endDate);
+  if (Number.isNaN(parsedStart.getTime()) || Number.isNaN(parsedEnd.getTime())) {
+    return res.status(400).json({ error: 'Invalid start date or end date.' });
+  }
+  if (parsedEnd < parsedStart) {
+    return res.status(400).json({ error: 'End date cannot be earlier than start date.' });
+  }
+  if (!req.user.companyId) {
+    return res.status(400).json({ error: 'Company workspace context is required.' });
   }
 
   try {
@@ -14,9 +27,9 @@ const submitLeaveRequest = async (req, res) => {
       data: {
         userId,
         companyId: req.user.companyId,
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
-        reason: xss(reason),
+        startDate: parsedStart,
+        endDate: parsedEnd,
+        reason: xss(String(reason).trim()),
         status: 'PENDING'
       }
     });
@@ -32,18 +45,16 @@ const getMyLeaveRequests = async (req, res) => {
   const userId = req.user.id;
   const { status } = req.query;
   try {
-    let where = { userId };
+    const where = { userId };
     if (status) {
-      if (status.includes(',')) {
-        where.status = { in: status.split(',') };
-      } else {
-        where.status = status;
-      }
+      where.status = status.includes(',') ? { in: status.split(',') } : status;
     }
 
     const requests = await prisma.leaveRequest.findMany({
       where,
-      orderBy: { createdAt: 'desc' }
+      include: { user: { select: { name: true, email: true, sector: { select: { name: true } } } } },
+      orderBy: { createdAt: 'desc' },
+      take: 200
     });
     res.json(requests);
   } catch (err) {
@@ -54,20 +65,16 @@ const getMyLeaveRequests = async (req, res) => {
 const getAllLeaveRequests = async (req, res) => {
   const { status } = req.query;
   try {
-    let where = req.user.role === 'SUPER_ADMIN' ? {} : { companyId: req.user.companyId };
-    
+    const where = req.user.role === 'SUPER_ADMIN' ? {} : { companyId: req.user.companyId };
     if (status) {
-      if (status.includes(',')) {
-        where.status = { in: status.split(',') };
-      } else {
-        where.status = status;
-      }
+      where.status = status.includes(',') ? { in: status.split(',') } : status;
     }
 
     const requests = await prisma.leaveRequest.findMany({
       where,
       include: { user: { select: { name: true, email: true, sector: { select: { name: true } } } } },
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
+      take: 300
     });
     res.json(requests);
   } catch (err) {
@@ -77,72 +84,79 @@ const getAllLeaveRequests = async (req, res) => {
 
 const processLeaveRequest = async (req, res) => {
   const { id } = req.params;
-  const { action } = req.body; // APPROVE or REJECT
-  
+  const { action } = req.body || {};
+
+  if (!['APPROVE', 'REJECT'].includes(action)) {
+    return res.status(400).json({ error: 'Action must be APPROVE or REJECT' });
+  }
+
   try {
     const whereClause = req.user.role === 'SUPER_ADMIN' ? { id } : { id, companyId: req.user.companyId };
-    const request = await prisma.leaveRequest.findUnique({
-      where: whereClause
-    });
+    const request = await prisma.leaveRequest.findFirst({ where: whereClause });
 
     if (!request) {
       return res.status(404).json({ error: 'Leave request not found or access denied.' });
     }
 
     const newStatus = action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-
     await prisma.leaveRequest.update({
       where: { id },
       data: { status: newStatus }
     });
 
-    // If approved, create attendance records for the leave period
+    // If approved, insert/update LEAVE attendance records aligned to IST 5:00 AM attendance days
     if (newStatus === 'APPROVED') {
-      const start = new Date(request.startDate);
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(request.endDate);
-      end.setHours(0, 0, 0, 0);
-      
-      let current = new Date(start);
-      while (current <= end) {
-        // Check if attendance already exists for this day to avoid duplicates
-        const dayStart = new Date(current);
-        const dayEnd = new Date(current);
-        dayEnd.setHours(23, 59, 59, 999);
+      const startIst = new Date(new Date(request.startDate).getTime() + IST_OFFSET);
+      startIst.setUTCHours(10, 0, 0, 0);
+      const endIst = new Date(new Date(request.endDate).getTime() + IST_OFFSET);
+      endIst.setUTCHours(10, 0, 0, 0);
 
-        const existing = await prisma.attendance.findFirst({
-          where: {
+      const rangeStart = getAttendanceDayStart(new Date(startIst.getTime() - IST_OFFSET));
+      const rangeEnd = getAttendanceDayEnd(new Date(endIst.getTime() - IST_OFFSET));
+
+      const existingLogs = await prisma.attendance.findMany({
+        where: {
+          userId: request.userId,
+          checkIn: { gte: rangeStart, lt: rangeEnd }
+        }
+      });
+
+      const toCreate = [];
+      let cursor = new Date(startIst);
+      while (cursor <= endIst) {
+        const refUtc = new Date(cursor.getTime() - IST_OFFSET);
+        const dayStart = getAttendanceDayStart(refUtc);
+        const dayEnd = getAttendanceDayEnd(refUtc);
+
+        const match = existingLogs.find((l) => l.checkIn >= dayStart && l.checkIn < dayEnd);
+        if (!match) {
+          toCreate.push({
             userId: request.userId,
-            checkIn: { gte: dayStart, lte: dayEnd }
-          }
-        });
-
-        if (!existing) {
-          await prisma.attendance.create({
-            data: {
-              userId: request.userId,
-              companyId: request.companyId,
-              checkIn: new Date(current),
-              status: 'LEAVE',
-              notes: `Approved Leave: ${request.reason}`
-            }
+            companyId: request.companyId,
+            checkIn: refUtc,
+            status: 'LEAVE',
+            notes: `Approved Leave: ${request.reason}`
           });
         } else {
-          // Update existing status if it was ABSENT or something else
           await prisma.attendance.update({
-            where: { id: existing.id },
-            data: { 
-              status: 'LEAVE', 
-              notes: existing.notes ? `${existing.notes} | Approved Leave: ${request.reason}` : `Approved Leave: ${request.reason}`
+            where: { id: match.id },
+            data: {
+              status: 'LEAVE',
+              notes: match.notes ? `${match.notes} | Approved Leave: ${request.reason}` : `Approved Leave: ${request.reason}`
             }
           });
         }
-        current.setDate(current.getDate() + 1);
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+
+      if (toCreate.length > 0) {
+        await prisma.attendance.createMany({ data: toCreate });
       }
     }
 
     res.json({ message: `Leave request ${newStatus.toLowerCase()} successfully` });
   } catch (err) {
+    console.error('[LEAVE_CONTROLLER] Process Error:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 };

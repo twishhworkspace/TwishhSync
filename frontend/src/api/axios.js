@@ -3,7 +3,7 @@ import axios from 'axios';
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api/',
   withCredentials: true,
-  timeout: 10000,
+  timeout: 15000,
   headers: {
     'X-Requested-With': 'XMLHttpRequest'
   }
@@ -15,9 +15,11 @@ api.interceptors.request.use((config) => {
     config.headers['Authorization'] = `Bearer ${token}`;
     config.headers['X-Access-Token'] = token;
   }
+  const deviceId = localStorage.getItem('twishh_device_id');
+  if (deviceId) {
+    config.headers['X-Device-Id'] = deviceId;
+  }
   return config;
 });
-
-console.log('AXIOS INSTANCE INITIALIZED - BASEURL:', api.defaults.baseURL);
 
 export default api;

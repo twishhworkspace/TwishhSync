@@ -1,9 +1,11 @@
+const xss = require('xss');
 const prisma = require('../db');
 
 const getSectors = async (req, res) => {
   try {
+    const where = req.user.role === 'SUPER_ADMIN' && !req.user.companyId ? {} : { companyId: req.user.companyId };
     const sectors = await prisma.sector.findMany({
-      where: { companyId: req.user.companyId },
+      where,
       include: {
         _count: {
           select: { employees: true }
@@ -11,8 +13,7 @@ const getSectors = async (req, res) => {
       }
     });
 
-    // Format for frontend (flattening _count)
-    const formattedSectors = sectors.map(s => ({
+    const formattedSectors = sectors.map((s) => ({
       ...s,
       employeeCount: s._count.employees
     }));
@@ -25,14 +26,15 @@ const getSectors = async (req, res) => {
 };
 
 const createSector = async (req, res) => {
-  const { name } = req.body;
-  if (!name) return res.status(400).json({ error: 'Sector name is required' });
+  const cleanName = req.body?.name ? xss(String(req.body.name).trim()) : '';
+  if (!cleanName) return res.status(400).json({ error: 'Sector name is required' });
+  if (!req.user.companyId) return res.status(400).json({ error: 'Company context required' });
 
   try {
     const existing = await prisma.sector.findUnique({
       where: {
         name_companyId: {
-          name,
+          name: cleanName,
           companyId: req.user.companyId
         }
       }
@@ -44,7 +46,7 @@ const createSector = async (req, res) => {
 
     const sector = await prisma.sector.create({
       data: {
-        name,
+        name: cleanName,
         companyId: req.user.companyId
       }
     });
@@ -60,17 +62,15 @@ const deleteSector = async (req, res) => {
   const { id } = req.params;
 
   try {
-    // Ensure the sector belongs to the user's company
     const sector = await prisma.sector.findFirst({
       where: { id, companyId: req.user.companyId }
     });
 
     if (!sector) return res.status(404).json({ error: 'Sector not found' });
 
-    // Detach employees from this sector first to avoid foreign key issues
     await prisma.user.updateMany({
-        where: { sectorId: id },
-        data: { sectorId: null }
+      where: { sectorId: id, companyId: req.user.companyId },
+      data: { sectorId: null }
     });
 
     await prisma.sector.delete({ where: { id } });
@@ -83,21 +83,25 @@ const deleteSector = async (req, res) => {
 
 const updateSector = async (req, res) => {
   const { id } = req.params;
-  const { name } = req.body;
-
-  if (!name) return res.status(400).json({ error: 'Sector name is required' });
+  const cleanName = req.body?.name ? xss(String(req.body.name).trim()) : '';
+  if (!cleanName) return res.status(400).json({ error: 'Sector name is required' });
 
   try {
+    const sector = await prisma.sector.findFirst({
+      where: { id, companyId: req.user.companyId }
+    });
+    if (!sector) return res.status(404).json({ error: 'Sector not found' });
+
     const updated = await prisma.sector.update({
-      where: { 
-        id,
-        companyId: req.user.companyId 
-      },
-      data: { name }
+      where: { id },
+      data: { name: cleanName }
     });
 
     res.json(updated);
   } catch (err) {
+    if (err.code === 'P2002') {
+      return res.status(400).json({ error: 'Sector already exists in this company' });
+    }
     console.error('Update Sector Error:', err);
     res.status(500).json({ error: 'Failed to update sector' });
   }

@@ -14,7 +14,9 @@ import {
     Edit3,
     AlertTriangle,
     ShieldCheck,
-    X
+    X,
+    Unlock,
+    Database
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
@@ -36,7 +38,7 @@ const MasterAdminView = ({ currentView, setGlobalView }) => {
     // Impersonation & Override State
     const [overrideCompany, setOverrideCompany] = useState(null);
     const [newPass, setNewPass] = useState('');
-    const [showAudit, setShowAudit] = useState(false);
+    const [confirmArchive, setConfirmArchive] = useState(false);
     const [selectedTicket, setSelectedTicket] = useState(null);
     const [replyText, setReplyText] = useState('');
 
@@ -55,7 +57,6 @@ const MasterAdminView = ({ currentView, setGlobalView }) => {
         'master-companies': 'companies',
         'support-hub': 'tickets',
         'broadcasts': 'broadcasts',
-        'master-alerts': 'alerts',
         'master-profile': 'profile'
     };
 
@@ -173,12 +174,17 @@ const MasterAdminView = ({ currentView, setGlobalView }) => {
     };
 
     const handleArchival = async () => {
-        if (!window.confirm("EXECUTE ARCHIVAL PROTOCOL? Records older than 1 year will be migrated to deep storage.")) return;
+        setIsSaving(true);
         try {
             const r = await axios.post('super-admin/maintenance/archive');
             showToast(r.data.message, "success");
+            setConfirmArchive(false);
             fetchData();
-        } catch (err) { showToast("Archival Handshake Failed", "error"); }
+        } catch (err) {
+            showToast(err.response?.data?.error || "Archival Handshake Failed", "error");
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     const handleReply = async (e) => {
@@ -250,9 +256,13 @@ const MasterAdminView = ({ currentView, setGlobalView }) => {
                 </div>
             </div>
 
-            <div className="flex gap-4">
-
-
+            <div className="flex flex-wrap gap-4 items-center justify-between">
+                <button
+                    onClick={() => setConfirmArchive(true)}
+                    className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/30 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-amber-400 transition-all flex items-center gap-2"
+                >
+                    <Database size={14} /> Run Deep Archival (&gt;1 Yr Logs)
+                </button>
             </div>
 
             {loading ? (
@@ -745,20 +755,66 @@ const MasterAdminView = ({ currentView, setGlobalView }) => {
             )}
 
 
+            <AnimatePresence>
+                {confirmArchive && (
+                    <div className="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-[1000] flex items-center justify-center p-6">
+                        <motion.div
+                            initial={{ scale: 0.95, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.95, opacity: 0 }}
+                            className="glass-panel max-w-md w-full p-8 border-amber-500/20 text-center"
+                        >
+                            <Database className="text-amber-500 mx-auto mb-4" size={32} />
+                            <h3 className="italic font-black text-xl uppercase text-white mb-2">Execute Archival Protocol?</h3>
+                            <p className="text-xs text-slate-400 mb-8 leading-relaxed">
+                                Attendance records older than 1 year will be safely migrated to archived deep storage.
+                            </p>
+                            <div className="flex gap-4">
+                                <button
+                                    type="button"
+                                    onClick={() => setConfirmArchive(false)}
+                                    className="flex-1 py-3 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleArchival}
+                                    disabled={isSaving}
+                                    className="flex-1 py-3 bg-amber-600 hover:bg-amber-500 rounded-xl text-[10px] font-black uppercase tracking-widest text-white"
+                                >
+                                    {isSaving ? 'Archiving...' : 'Run Archival'}
+                                </button>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+
         </div>
     );
 };
 
-const StatCard = ({ icon: Icon, label, val, color }) => (
-    <div className={`glass-panel p-6 border-${color}-500/10`}>
-        <div className="flex justify-between items-start mb-4">
-            <div className={`p-2 bg-${color}-500/10 rounded-lg`}>
-                <Icon className={`text-${color}-500`} size={20} />
+const statThemeMap = {
+    rose: { border: 'border-rose-500/10', bg: 'bg-rose-500/10', text: 'text-rose-500' },
+    indigo: { border: 'border-indigo-500/10', bg: 'bg-indigo-500/10', text: 'text-indigo-500' },
+    emerald: { border: 'border-emerald-500/10', bg: 'bg-emerald-500/10', text: 'text-emerald-500' },
+    amber: { border: 'border-amber-500/10', bg: 'bg-amber-500/10', text: 'text-amber-500' }
+};
+
+const StatCard = ({ icon: Icon, label, val, color }) => {
+    const theme = statThemeMap[color] || statThemeMap.rose;
+    return (
+        <div className={`glass-panel p-6 ${theme.border}`}>
+            <div className="flex justify-between items-start mb-4">
+                <div className={`p-2 ${theme.bg} rounded-lg`}>
+                    <Icon className={theme.text} size={20} />
+                </div>
+                <span className={`text-[10px] font-black ${theme.text} uppercase tracking-widest`}>{label}</span>
             </div>
-            <span className={`text-[10px] font-black text-${color}-500 uppercase tracking-widest`}>{label}</span>
+            <h4 className="text-3xl font-black italic text-white">{val || 0}</h4>
         </div>
-        <h4 className="text-3xl font-black italic text-white">{val || 0}</h4>
-    </div>
-);
+    );
+};
 
 export default MasterAdminView;

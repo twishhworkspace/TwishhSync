@@ -14,7 +14,10 @@ import {
     Loader2,
     CheckCircle2,
     AlertCircle,
-    Key
+    Key,
+    Smartphone,
+    Upload,
+    Power
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -29,7 +32,6 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
     const [employees, setEmployees] = useState([]);
     const [sectors, setSectors] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [refreshing, setRefreshing] = useState(false);
     
     // Modal States
     const [showAddModal, setShowAddModal] = useState(false);
@@ -38,6 +40,9 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
     const [activeMenu, setActiveMenu] = useState(null);
     const [confirmDelete, setConfirmDelete] = useState(null);
     const [resetPasswordEmployee, setResetPasswordEmployee] = useState(null);
+    const [showBulkModal, setShowBulkModal] = useState(false);
+    const [csvText, setCsvText] = useState('');
+    const [bulkResult, setBulkResult] = useState(null);
     const [addSector, setAddSector] = useState("");
     const [addWeeklyOff, setAddWeeklyOff] = useState("Sunday");
     const [editSector, setEditSector] = useState("");
@@ -52,24 +57,20 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
 
     const fetchData = useCallback(async () => {
         if (!isAdmin) return;
-        setRefreshing(true);
         try {
-            // Independent fetches to prevent cascading failures
-            axios.get('admin/employees')
-                .then(res => setEmployees(res.data))
-                .catch(err => console.error('Employee Fetch Failure:', err));
-
-            axios.get('admin/sectors')
-                .then(res => setSectors(res.data))
-                .catch(err => console.error('Sector Fetch Failure:', err));
+            const [empRes, secRes] = await Promise.all([
+                axios.get('admin/employees'),
+                axios.get('admin/sectors')
+            ]);
+            setEmployees(empRes.data);
+            setSectors(secRes.data);
         } catch (err) {
             console.error('Personnel telemetry failure:', err);
-            showToast("Personnel Data Unavailable: Connection Failed", "error");
+            showToast(err.response?.data?.error || "Personnel Data Unavailable: Connection Failed", "error");
         } finally { 
             setLoading(false); 
-            setRefreshing(false); 
         }
-    }, [isAdmin]);
+    }, [isAdmin, showToast]);
 
     useEffect(() => { 
         fetchData(); 
@@ -80,7 +81,6 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
         setIsSubmitting(true);
         const formData = new FormData(e.target);
         const payload = Object.fromEntries(formData);
-        payload.expenseEnabled = formData.get('expenseEnabled') === 'on';
         
         try {
             await axios.post('admin/employees', payload);
@@ -99,7 +99,6 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
         setIsSubmitting(true);
         const formData = new FormData(e.target);
         const payload = Object.fromEntries(formData);
-        payload.expenseEnabled = formData.get('expenseEnabled') === 'on';
         
         try {
             await axios.put(`admin/employees/${editEmployee.id}`, payload);
@@ -164,6 +163,12 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
                         <Search size={14} className="text-violet-500" />
                         <span className="text-[10px] font-black uppercase text-violet-400">Searching: {globalSearch || 'ALL'}</span>
                     </div>
+                    <button 
+                        onClick={() => { setShowBulkModal(true); setBulkResult(null); }}
+                        className="flex-1 md:flex-none px-4 md:px-5 h-12 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-black uppercase flex items-center justify-center gap-2 text-[10px]"
+                    >
+                        <Upload size={15} /> BULK CSV
+                    </button>
                     <button 
                         onClick={() => setShowAddModal(true)}
                         className="flex-1 md:flex-none btn-primary h-12 px-4 md:px-6 flex items-center justify-center gap-3 text-[10px]"
@@ -237,10 +242,12 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
                                             </div>
                                         </td>
                                         <td>
-                                            <div className="flex items-center gap-2">
-                                                <CheckCircle2 size={12} className={emp.forgotCheckoutCount >= 3 ? 'text-rose-500' : 'text-emerald-500'} />
-                                                <span className={`text-[10px] font-black uppercase ${emp.forgotCheckoutCount >= 3 ? 'text-rose-500' : 'text-emerald-500'}`}>
-                                                    {emp.forgotCheckoutCount >= 3 ? 'IMPAIRED' : 'STABLE'}
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className={`status-pill ${emp.isActive === false ? 'text-slate-400 bg-white/5 border-white/10' : (emp.forgotCheckoutCount >= 3 ? 'text-rose-500 border-rose-500/20' : 'text-emerald-500 border-emerald-500/20')}`}>
+                                                    {emp.isActive === false ? 'INACTIVE' : (emp.forgotCheckoutCount >= 3 ? 'IMPAIRED' : 'STABLE')}
+                                                </span>
+                                                <span className={`status-pill ${emp.deviceBound ? 'text-violet-400 border-violet-500/20' : 'text-slate-500 border-white/10'}`}>
+                                                    {emp.deviceBound ? 'DEVICE BOUND' : 'UNBOUND'}
                                                 </span>
                                             </div>
                                         </td>
@@ -288,6 +295,36 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
                                                             className="w-full text-left px-6 py-3 text-[10px] font-black uppercase tracking-widest text-emerald-500 hover:bg-emerald-500/10 flex items-center gap-3 transition-colors"
                                                         >
                                                             <Shield size={14} /> Reset Strikes
+                                                        </button>
+                                                        <button 
+                                                            onClick={async () => {
+                                                                try {
+                                                                    await axios.post(`admin/employees/${emp.id}/reset-device`);
+                                                                    showToast("Bound device cleared", "success");
+                                                                    fetchData();
+                                                                    setActiveMenu(null);
+                                                                } catch (err) {
+                                                                    showToast(err.response?.data?.error || "Device reset failed", "error");
+                                                                }
+                                                            }}
+                                                            className="w-full text-left px-6 py-3 text-[10px] font-black uppercase tracking-widest text-amber-400 hover:bg-amber-500/10 flex items-center gap-3 transition-colors"
+                                                        >
+                                                            <Smartphone size={14} /> Reset Device
+                                                        </button>
+                                                        <button 
+                                                            onClick={async () => {
+                                                                try {
+                                                                    await axios.post(`admin/employees/${emp.id}/toggle-active`);
+                                                                    showToast(emp.isActive === false ? "Employee reactivated" : "Employee deactivated", "info");
+                                                                    fetchData();
+                                                                    setActiveMenu(null);
+                                                                } catch (err) {
+                                                                    showToast(err.response?.data?.error || "Status update failed", "error");
+                                                                }
+                                                            }}
+                                                            className="w-full text-left px-6 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:bg-white/5 flex items-center gap-3 transition-colors"
+                                                        >
+                                                            <Power size={14} /> {emp.isActive === false ? 'Reactivate' : 'Deactivate'}
                                                         </button>
                                                         <div className="h-[1px] bg-white/5 mx-3 my-1"></div>
                                                         <button 
@@ -348,17 +385,6 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
                                     className="w-full"
                                 />
                             </div>
-                            <div className="flex items-center gap-3 p-3 bg-white/5 rounded-2xl border border-white/5">
-                                <input 
-                                    type="checkbox" 
-                                    id="addExpenseEnabled" 
-                                    name="expenseEnabled" 
-                                    className="w-4 h-4 rounded accent-violet-600 cursor-pointer"
-                                />
-                                <label htmlFor="addExpenseEnabled" className="text-xs font-bold text-slate-300 cursor-pointer select-none">
-                                    Enable Expense Tracker Access
-                                </label>
-                            </div>
                             <button className="btn-primary mt-8 py-5" disabled={isSubmitting}>
                                 {isSubmitting ? <Loader2 className="animate-spin mx-auto" /> : 'SAVE EMPLOYEE'}
                             </button>
@@ -404,18 +430,6 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
                                     ].map(d => ({ label: d, value: d }))}
                                     className="w-full"
                                 />
-                            </div>
-                            <div className="flex items-center gap-3 p-3 bg-white/5 rounded-2xl border border-white/5">
-                                <input 
-                                    type="checkbox" 
-                                    id="editExpenseEnabled" 
-                                    name="expenseEnabled" 
-                                    defaultChecked={editEmployee?.expenseEnabled}
-                                    className="w-4 h-4 rounded accent-violet-600 cursor-pointer"
-                                />
-                                <label htmlFor="editExpenseEnabled" className="text-xs font-bold text-slate-300 cursor-pointer select-none">
-                                    Enable Expense Tracker Access
-                                </label>
                             </div>
                             <button className="btn-primary mt-8 py-5" disabled={isSubmitting}>
                                 {isSubmitting ? <Loader2 className="animate-spin mx-auto" /> : 'UPDATE EMPLOYEE'}
@@ -465,6 +479,118 @@ const PersonnelView = ({ onNavigateToReport, globalSearch }) => {
                                 {isSubmitting ? <Loader2 className="animate-spin mx-auto" /> : 'UPDATE PASSWORD'}
                             </button>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {showBulkModal && (
+                <div className="modal-overlay z-[2000]">
+                    <div className="modal-content w-[560px]">
+                        <button className="close-btn" onClick={() => setShowBulkModal(false)}><X size={20} /></button>
+                        <h3 className="italic font-black text-2xl uppercase mb-2">Bulk CSV Employee Import</h3>
+                        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-6">
+                            Columns: name,email,mobileNumber,password,sector,weeklyOff
+                        </p>
+
+                        <div className="flex flex-wrap gap-3 mb-4">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const sample = 'name,email,mobileNumber,password,sector,weeklyOff\nAarav Mehta,aarav@company.com,9876500001,Temp@123,Engineering,Sunday\nNeha Joshi,neha@company.com,9876500002,Temp@123,Field Operations,Saturday';
+                                    const blob = new Blob([sample], { type: 'text/csv' });
+                                    const url = URL.createObjectURL(blob);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.download = 'employees_template.csv';
+                                    a.click();
+                                    URL.revokeObjectURL(url);
+                                }}
+                                className="px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-black uppercase text-violet-300"
+                            >
+                                Download Sample CSV
+                            </button>
+                            <label className="px-4 py-2 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/30 text-[10px] font-black uppercase text-white cursor-pointer">
+                                Choose CSV File
+                                <input
+                                    type="file"
+                                    accept=".csv,text/csv"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (!file) return;
+                                        const reader = new FileReader();
+                                        reader.onload = () => setCsvText(String(reader.result || ''));
+                                        reader.readAsText(file);
+                                    }}
+                                />
+                            </label>
+                        </div>
+
+                        <textarea
+                            value={csvText}
+                            onChange={(e) => setCsvText(e.target.value)}
+                            placeholder="Paste CSV rows here..."
+                            className="proto-input font-mono text-xs min-h-[160px] mb-4"
+                        />
+
+                        {bulkResult && (
+                            <div className="p-4 rounded-xl bg-white/5 border border-white/10 mb-4 text-xs">
+                                <p className="font-bold text-emerald-400">Created: {bulkResult.created} • Skipped: {bulkResult.skipped.length}</p>
+                                {bulkResult.skipped.slice(0, 4).map((s, idx) => (
+                                    <p key={idx} className="text-[10px] text-amber-400 mt-1">{s.email}: {s.reason}</p>
+                                ))}
+                            </div>
+                        )}
+
+                        <button
+                            type="button"
+                            disabled={isSubmitting || !csvText.trim()}
+                            onClick={async () => {
+                                const lines = csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+                                if (lines.length === 0) return;
+                                const startIdx = lines[0].toLowerCase().includes('email') ? 1 : 0;
+                                const parsed = lines.slice(startIdx).map((line) => {
+                                    const cols = line.split(',').map((c) => c.trim());
+                                    return {
+                                        name: cols[0] || '',
+                                        email: cols[1] || '',
+                                        mobileNumber: cols[2] || '',
+                                        password: cols[3] || '',
+                                        sector: cols[4] || '',
+                                        weeklyOff: cols[5] || 'Sunday'
+                                    };
+                                }).filter((r) => r.email || r.name);
+
+                                if (parsed.length === 0) {
+                                    showToast("No employee rows detected in CSV.", "error");
+                                    return;
+                                }
+
+                                setIsSubmitting(true);
+                                try {
+                                    let totalCreated = 0;
+                                    const allSkipped = [];
+                                    for (let i = 0; i < parsed.length; i += 30) {
+                                        const chunk = parsed.slice(i, i + 30);
+                                        const res = await axios.post('admin/employees/bulk', { employees: chunk });
+                                        totalCreated += res.data.created || 0;
+                                        if (Array.isArray(res.data.skipped)) {
+                                            allSkipped.push(...res.data.skipped);
+                                        }
+                                    }
+                                    setBulkResult({ created: totalCreated, skipped: allSkipped });
+                                    showToast(`Bulk import complete: ${totalCreated} created.`, "success");
+                                    fetchData();
+                                } catch (err) {
+                                    showToast(err.response?.data?.error || "Bulk import failed.", "error");
+                                } finally {
+                                    setIsSubmitting(false);
+                                }
+                            }}
+                            className="btn-primary h-12"
+                        >
+                            {isSubmitting ? <Loader2 className="animate-spin mx-auto size-4" /> : 'IMPORT EMPLOYEES'}
+                        </button>
                     </div>
                 </div>
             )}

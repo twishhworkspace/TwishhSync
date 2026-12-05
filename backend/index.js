@@ -7,8 +7,9 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
-const rateLimit = require('express-rate-limit');
 const prisma = require('./db');
+const { globalLimiter } = require('./middleware/rateLimiters');
+const errorMiddleware = require('./middleware/errorMiddleware');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
@@ -18,11 +19,16 @@ app.set('trust proxy', 1);
 // --- CRITICAL SECURITY MIDDLEWARE ORDER ---
 
 // 1. CORS - MUST BE FIRST
+const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Access-Token']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Access-Token', 'X-Device-Id']
 }));
 
 // 2. Security Headers (with CORS-friendly settings)
@@ -35,13 +41,7 @@ app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
 // 5. Rate Limiting
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
-  skip: () => process.env.SECURITY_DISABLED === 'true',
-  message: 'Too many requests, please try again later.'
-});
-app.use('/api/', limiter);
+app.use('/api/', globalLimiter);
 
 // --- ROUTES ---
 
@@ -52,7 +52,7 @@ const superAdminRoutes = require('./routes/superAdmin');
 const broadcastRoutes = require('./routes/broadcasts');
 const outLocationRoutes = require('./routes/outLocation');
 const leaveRoutes = require('./routes/leave');
-const expenseRoutes = require('./routes/expenses');
+const regularizationRoutes = require('./routes/regularization');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
@@ -61,13 +61,15 @@ app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/broadcasts', broadcastRoutes);
 app.use('/api/out-location', outLocationRoutes);
 app.use('/api/leave', leaveRoutes);
-app.use('/api/expenses', expenseRoutes);
+app.use('/api/regularization', regularizationRoutes);
 
 
 // Health Check
 app.get('/health', (req, res) => {
   res.json({ status: 'active', timestamp: new Date() });
 });
+
+app.use(errorMiddleware);
 
 const { startMaintenanceService } = require('./services/maintenanceService');
 

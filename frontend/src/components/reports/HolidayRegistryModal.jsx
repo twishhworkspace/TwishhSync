@@ -1,5 +1,5 @@
 import React from 'react';
-import { Zap } from 'lucide-react';
+import { X } from 'lucide-react';
 
 const HolidayRegistryModal = ({ isOpen, onClose, holidays, setHolidays }) => {
     if (!isOpen) return null;
@@ -24,7 +24,7 @@ const HolidayRegistryModal = ({ isOpen, onClose, holidays, setHolidays }) => {
     return (
         <div className="modal-overlay z-[200]">
             <div className="modal-content w-[400px]">
-                <button className="close-btn" onClick={onClose}><Zap size={18} /></button>
+                <button className="close-btn" onClick={onClose}><X size={18} /></button>
                 <h3 className="italic font-black text-xl uppercase mb-4">Company Holiday Registry</h3>
                 <p className="text-[10px] font-bold text-slate-500 uppercase mb-8 leading-relaxed">
                     Registered dates will be excluded from absence tracking for all personnel.
