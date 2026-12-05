@@ -193,14 +193,15 @@ const SpatialIntelView = () => {
                         </div>
                     ) : (
                         <MapContainer 
-                            center={[0, 0]} 
-                            zoom={2} 
+                            center={defaultCenter} 
+                            zoom={offices.length > 0 ? 11 : 4} 
+                            className="twishh-dark-map"
                             style={{ height: '100%', width: '100%', background: '#0b0f19' }}
                             zoomControl={false}
                         >
                             <TileLayer
-                                url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-                                attribution='&copy; CARTO'
+                                url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                                attribution="&copy; OpenStreetMap contributors"
                             />
                             
                             <HeatmapLayer points={data} />
@@ -394,12 +395,13 @@ const SpatialIntelView = () => {
                         <MapContainer
                             center={parsedCoords || defaultCenter}
                             zoom={parsedCoords ? 15 : 12}
+                            className="twishh-dark-map"
                             style={{ height: '100%', width: '100%', background: '#0b0f19' }}
                             zoomControl={false}
                         >
                             <TileLayer
-                                url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-                                attribution='&copy; CARTO'
+                                url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                                attribution="&copy; OpenStreetMap contributors"
                             />
                             <MapEventsHandler 
                                 onClick={(latlng) => {
