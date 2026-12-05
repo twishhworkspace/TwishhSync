@@ -184,20 +184,28 @@ const SettingsView = () => {
             </div>
 
             <div className="glass-panel w-full border-blue-500/10">
-                <h3 className="italic font-black text-2xl uppercase tracking-tighter mb-2">Bound Hardware Device</h3>
-                <p className="text-[10px] font-black uppercase text-slate-700 tracking-[0.2em] mb-8">Single-device session protection & Email OTP verification</p>
+                <h3 className="italic font-black text-2xl uppercase tracking-tighter mb-2">
+                    {isAdmin ? 'Multi-Device Admin Session' : 'Bound Hardware Device'}
+                </h3>
+                <p className="text-[10px] font-black uppercase text-slate-700 tracking-[0.2em] mb-8">
+                    {isAdmin ? 'Admins can remain signed in across multiple devices' : 'Single-device session protection & Email OTP verification'}
+                </p>
                 <div className="bg-black/20 p-6 rounded-2xl border border-white/5 space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div>
-                            <p className="text-[9px] font-black uppercase text-slate-500 tracking-widest mb-1">Active Bound Device ID</p>
+                            <p className="text-[9px] font-black uppercase text-slate-500 tracking-widest mb-1">
+                                {isAdmin ? 'Current Browser / Device ID' : 'Active Bound Device ID'}
+                            </p>
                             <p className="font-mono text-xs text-white break-all">{user?.deviceId || localStorage.getItem('twishh_device_id') || 'Pending First Bind'}</p>
                         </div>
                         <span className="status-pill text-emerald-400 border-emerald-500/20 bg-emerald-500/10 shrink-0">
-                            {user?.deviceId ? 'DEVICE LOCKED' : 'BOUND ON THIS DEVICE'}
+                            {isAdmin ? 'MULTI-DEVICE ENABLED' : (user?.deviceId ? 'DEVICE LOCKED' : 'BOUND ON THIS DEVICE')}
                         </span>
                     </div>
                     <p className="text-[10px] font-bold text-slate-500 leading-relaxed uppercase tracking-tight">
-                        Your session remains signed in on this hardware until you log out or sign in from a new device. Logging in on a new device requires an email OTP and automatically signs out the old device.
+                        {isAdmin
+                            ? 'Admin accounts stay persistently logged in and can access TwishhSync from multiple devices simultaneously without revoking other admin sessions.'
+                            : 'Your session remains signed in on this hardware until you log out or sign in from a new device. Logging in on a new device requires an email OTP and automatically signs out the old device.'}
                     </p>
                 </div>
             </div>

@@ -88,6 +88,11 @@ function issueDeviceSession(res, user, boundDeviceId) {
 }
 
 async function handleDeviceBindingOrOtp({ user, clientDeviceId, req }) {
+  // Admins (ADMIN, COMPANY_ADMIN, SUPER_ADMIN) can stay logged in across multiple devices simultaneously
+  if (user.role !== 'EMPLOYEE') {
+    return { boundDeviceId: null };
+  }
+
   if (process.env.DISABLE_DEVICE_BINDING === 'true') {
     return { boundDeviceId: user.deviceId || clientDeviceId || null };
   }
@@ -98,7 +103,7 @@ async function handleDeviceBindingOrOtp({ user, clientDeviceId, req }) {
 
   const trimmedDeviceId = clientDeviceId.trim();
 
-  // New/changed device -> enforce Email OTP verification for ALL roles
+  // New/changed device -> enforce Email OTP verification for EMPLOYEE accounts
   if (user.deviceId && user.deviceId !== trimmedDeviceId) {
     if (user.otpExpiry) {
       const generatedAt = user.otpExpiry.getTime() - OTP_EXPIRY_MS;
@@ -345,14 +350,14 @@ const registerCompany = async (req, res) => {
           password: hashedPassword,
           role: 'COMPANY_ADMIN',
           companyId: company.id,
-          deviceId: clientDeviceId
+          deviceId: null
         }
       });
 
       return { company, user };
     });
 
-    const session = issueDeviceSession(res, result.user, clientDeviceId);
+    const session = issueDeviceSession(res, result.user, null);
     res.status(201).json({
       message: 'Company Hub Initialized. Welcome to TwishhSync.',
       ...session

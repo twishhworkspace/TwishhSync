@@ -56,8 +56,8 @@ const authenticateToken = async (req, res, next) => {
       return res.status(403).json({ error: 'Your company access has been suspended by the platform administrator.' });
     }
 
-    // Single-device binding enforcement across ALL roles
-    if (process.env.DISABLE_DEVICE_BINDING !== 'true' && dbUser.deviceId) {
+    // Single-device binding enforcement for EMPLOYEE accounts (admins can use multiple devices)
+    if (process.env.DISABLE_DEVICE_BINDING !== 'true' && dbUser.role === 'EMPLOYEE' && dbUser.deviceId) {
       const headerDeviceId = req.headers['x-device-id'];
       const tokenDeviceId = decoded.deviceId;
       if ((tokenDeviceId && tokenDeviceId !== dbUser.deviceId) ||
