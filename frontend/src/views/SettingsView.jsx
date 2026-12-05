@@ -84,16 +84,47 @@ const SettingsView = () => {
     };
 
     const handleRegisterPasskey = async () => {
+        if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+            showToast('Biometric authentication is not supported in this browser.', 'error');
+            return;
+        }
         setRegisteringPasskey(true);
         try {
+            if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+                const platformAvailable = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+                if (!platformAvailable) {
+                    showToast(
+                        'No local fingerprint / Windows Hello sensor available on this device. Enable screen lock or biometrics in your device settings.',
+                        'warning'
+                    );
+                    return;
+                }
+            }
+
             const optionsRes = await axios.get('auth/passkey/register-options');
             const attestation = await startRegistration({ optionsJSON: optionsRes.data });
             await axios.post('auth/passkey/register-verify', attestation);
+
+            try {
+                const raw = localStorage.getItem('twishh_local_credential_ids');
+                const ids = raw ? JSON.parse(raw) : [];
+                if (attestation?.id && !ids.includes(attestation.id)) {
+                    ids.push(attestation.id);
+                    localStorage.setItem('twishh_local_credential_ids', JSON.stringify(ids));
+                }
+            } catch {
+                // Ignore storage quota issues
+            }
+
             await refreshUser();
-            showToast('Biometric passkey registered successfully!', 'success');
+            showToast('Local device fingerprint/biometric registered successfully!', 'success');
         } catch (err) {
             console.error('WebAuthn Registration Error:', err);
-            showToast(err.response?.data?.error || err.message || 'Failed to register passkey.', 'error');
+            const msg =
+                err?.name === 'NotAllowedError'
+                    ? 'Biometric prompt was cancelled or no local fingerprint/PIN is set up on this device.'
+                    : err.response?.data?.error || err.message || 'Failed to register local biometric.';
+            showToast(msg, 'error');
         } finally {
             setRegisteringPasskey(false);
         }
@@ -103,11 +134,16 @@ const SettingsView = () => {
         setClearingPasskey(true);
         try {
             await axios.delete('auth/passkey/clear');
+            try {
+                localStorage.removeItem('twishh_local_credential_ids');
+            } catch {
+                // Ignore
+            }
             await refreshUser();
             setConfirmClearPasskeys(false);
-            showToast('All biometric passkeys cleared.', 'success');
+            showToast('All biometric credentials cleared.', 'success');
         } catch (err) {
-            showToast(err.response?.data?.error || err.message || 'Failed to clear passkeys.', 'error');
+            showToast(err.response?.data?.error || err.message || 'Failed to clear biometrics.', 'error');
         } finally {
             setClearingPasskey(false);
         }
@@ -213,7 +249,7 @@ const SettingsView = () => {
                             </p>
                         )}
                         <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-lg">
-                            Hardware security keys provide cryptographic, phishing-resistant access directly through your device&apos;s biometric sensor.
+                            Register this device&apos;s local fingerprint sensor, Face ID, or Windows Hello PIN for instant one-tap sign-in without cross-device QR prompts.
                         </p>
                     </div>
 
@@ -225,7 +261,7 @@ const SettingsView = () => {
                             disabled={clearingPasskey}
                             onClick={handleRegisterPasskey}
                         >
-                            {hasPasskey ? 'Add Device' : 'Register Passkey'}
+                            {hasPasskey ? 'Register This Device' : 'Register Fingerprint'}
                         </Button>
                         {hasPasskey && (
                             <Button

@@ -528,14 +528,15 @@ const getRegistrationOptions = async (req, res) => {
         .filter((auth) => auth && typeof auth.credentialID === 'string')
         .map((auth) => ({
           id: auth.credentialID,
-          transports: auth.transports ? auth.transports.split(',') : undefined
+          transports: ['internal']
         })),
       authenticatorSelection: {
-        residentKey: 'required',
-        userVerification: 'preferred',
+        residentKey: 'preferred',
+        userVerification: 'required',
         authenticatorAttachment: 'platform'
       }
     });
+    options.hints = ['client-device'];
 
     await prisma.user.update({
       where: { id: user.id },
@@ -576,7 +577,9 @@ const verifyPasskeyRegistration = async (req, res) => {
     if (verified && registrationInfo) {
       const { credential, credentialDeviceType, credentialBackedUp } = registrationInfo;
       const { id: credentialID, publicKey: credentialPublicKey, counter } = credential;
-      const transports = Array.isArray(body?.response?.transports) ? body.response.transports.join(',') : null;
+      const rawTransports = Array.isArray(body?.response?.transports) ? body.response.transports : [];
+      const internalOnly = rawTransports.filter((t) => t === 'internal');
+      const transports = internalOnly.length > 0 ? internalOnly.join(',') : 'internal';
 
       await prisma.authenticator.create({
         data: {
@@ -606,7 +609,7 @@ const verifyPasskeyRegistration = async (req, res) => {
 };
 
 const getLoginOptions = async (req, res) => {
-  const { email } = req.query;
+  const { email, localCredentialIds } = req.query;
   if (!email) {
     return res.status(400).json({ error: 'Email is required to retrieve passkey login options' });
   }
@@ -615,21 +618,30 @@ const getLoginOptions = async (req, res) => {
     const user = await findUserByIdentifier(email, { authenticators: true });
     if (!user || !user.authenticators || user.authenticators.length === 0) {
       return res.status(400).json({
-        error: 'No biometric credentials available for this account. Sign in with your password first and register a passkey in Settings.'
+        error: 'No biometric credentials available for this account. Sign in with your password first and register fingerprint biometrics in Settings.'
       });
     }
+
+    const validAuths = user.authenticators.filter((auth) => auth && typeof auth.credentialID === 'string');
+    const localIdsSet = new Set(
+      typeof localCredentialIds === 'string' && localCredentialIds.trim()
+        ? localCredentialIds.split(',').map((s) => s.trim()).filter(Boolean)
+        : []
+    );
+    const localMatches =
+      localIdsSet.size > 0 ? validAuths.filter((auth) => localIdsSet.has(auth.credentialID)) : [];
+    const targetAuths = localMatches.length > 0 ? localMatches : validAuths;
 
     const rpID = process.env.RP_ID || 'localhost';
     const options = await generateAuthenticationOptions({
       rpID,
-      allowCredentials: user.authenticators
-        .filter((auth) => auth && typeof auth.credentialID === 'string')
-        .map((auth) => ({
-          id: auth.credentialID,
-          transports: auth.transports ? auth.transports.split(',') : undefined
-        })),
-      userVerification: 'preferred'
+      allowCredentials: targetAuths.map((auth) => ({
+        id: auth.credentialID,
+        transports: ['internal']
+      })),
+      userVerification: 'required'
     });
+    options.hints = ['client-device'];
 
     await prisma.user.update({
       where: { id: user.id },

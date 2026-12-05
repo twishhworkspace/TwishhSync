@@ -49,12 +49,24 @@ const LoginView = ({ onBack, isStandalone }) => {
         async (overrideEmail) => {
             const targetEmail = (typeof overrideEmail === 'string' ? overrideEmail : email)?.trim().toLowerCase();
             if (!targetEmail) {
-                showToast('Enter your email or mobile first to sign in with a passkey.', 'error');
+                showToast('Enter your email or mobile first to sign in with biometrics.', 'error');
                 return;
             }
             setPasskeyLoading(true);
             try {
-                const optionsRes = await axios.get(`auth/passkey/login-options?email=${encodeURIComponent(targetEmail)}`);
+                let localCredParam = '';
+                try {
+                    const raw = localStorage.getItem('twishh_local_credential_ids');
+                    const ids = raw ? JSON.parse(raw) : [];
+                    if (Array.isArray(ids) && ids.length > 0) {
+                        localCredParam = `&localCredentialIds=${encodeURIComponent(ids.join(','))}`;
+                    }
+                } catch {
+                    // Ignore storage read failure
+                }
+                const optionsRes = await axios.get(
+                    `auth/passkey/login-options?email=${encodeURIComponent(targetEmail)}${localCredParam}`
+                );
                 const options = optionsRes.data;
                 const assertion = await startAuthentication({ optionsJSON: options });
                 const authRes = await loginWithPasskey(targetEmail, assertion);
@@ -64,11 +76,14 @@ const LoginView = ({ onBack, isStandalone }) => {
                     setResendCooldown(120);
                     showToast('New device detected. Verification code sent to your email.', 'info');
                 } else {
-                    showToast('Passkey verification successful', 'success');
+                    showToast('Biometric verification successful', 'success');
                 }
             } catch (err) {
                 console.error('Passkey Auth Error:', err);
-                const errMsg = err.response?.data?.error || err.message || 'Passkey login failed.';
+                const errMsg =
+                    err?.name === 'NotAllowedError'
+                        ? 'No local fingerprint biometric found on this device (or prompt cancelled). Sign in with password and register biometrics in Settings on this device.'
+                        : err.response?.data?.error || err.message || 'Biometric login failed.';
                 showToast(errMsg, 'error');
             } finally {
                 setPasskeyLoading(false);
@@ -80,8 +95,16 @@ const LoginView = ({ onBack, isStandalone }) => {
     useEffect(() => {
         const lastUsername = localStorage.getItem('last_login_username');
         const hasPasskey = localStorage.getItem('has_passkey') === 'true';
+        let hasLocalCred = false;
+        try {
+            const raw = localStorage.getItem('twishh_local_credential_ids');
+            const ids = raw ? JSON.parse(raw) : [];
+            hasLocalCred = Array.isArray(ids) && ids.length > 0;
+        } catch {
+            hasLocalCred = false;
+        }
         if (lastUsername) setEmail(lastUsername);
-        if (hasPasskey && lastUsername) {
+        if (hasPasskey && hasLocalCred && lastUsername) {
             const timer = setTimeout(() => {
                 handlePasskeyLogin(lastUsername);
             }, 800);
@@ -499,7 +522,7 @@ const LoginView = ({ onBack, isStandalone }) => {
                                         size="lg"
                                     >
                                         <Fingerprint size={18} className="text-emerald-600 dark:text-emerald-400" />
-                                        Sign in with Passkey
+                                        Sign in with Fingerprint / Biometric
                                     </Button>
                                 </div>
                             </form>
