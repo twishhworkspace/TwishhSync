@@ -89,7 +89,7 @@ const GlobalSidebar = ({
                   items: [
                       { id: 'terminal', label: 'Check In / Out', icon: ShieldCheck },
                       { id: 'my-history', label: 'My Attendance', icon: Clock },
-                      { id: 'requests', label: 'Leave & Regularize', icon: FileText },
+                      { id: 'requests', label: 'Leave Requests', icon: FileText },
                   ],
               },
               {

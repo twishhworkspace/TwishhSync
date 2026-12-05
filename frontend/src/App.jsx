@@ -206,7 +206,7 @@ const AppContent = () => {
         }
     } else {
         content = (
-            <div className="flex h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 font-sans selection:bg-indigo-500/20 overflow-hidden relative">
+            <div className="flex h-dvh bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 font-sans selection:bg-indigo-500/20 overflow-hidden relative">
                 <GlobalSidebar
                     user={user}
                     view={view}

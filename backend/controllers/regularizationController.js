@@ -3,6 +3,12 @@ const prisma = require('../db');
 const { getAttendanceDayStart, getAttendanceDayEnd } = require('../utils/timezone');
 
 const submitRegularization = async (req, res) => {
+  if (req.user?.role === 'EMPLOYEE') {
+    return res.status(403).json({
+      error: 'Manual punch requests are disabled for employees. Please contact your admin.'
+    });
+  }
+
   const { attendanceDate, requestedIn, requestedOut, reason } = req.body || {};
   const userId = req.user.id;
   const companyId = req.user.companyId;

@@ -322,7 +322,76 @@ const MasterAdminView = ({ currentView, setGlobalView }) => {
 
                     {activeView === 'companies' && (
                         <Card padded={false} className="overflow-hidden">
-                            <div className="overflow-x-auto">
+                            {/* Mobile Card List */}
+                            <div className="md:hidden divide-y divide-slate-100 dark:divide-white/[0.06]">
+                                {companies.map((company) => (
+                                    <div key={company.id} className="p-4 space-y-3">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <p className="font-semibold text-slate-900 dark:text-white truncate">
+                                                    {company.name}
+                                                </p>
+                                                <p className="text-[11px] font-mono text-slate-400 truncate">
+                                                    {company.id}
+                                                </p>
+                                            </div>
+                                            <StatusBadge tone={company.status === 'ACTIVE' ? 'success' : 'danger'}>
+                                                {company.status}
+                                            </StatusBadge>
+                                        </div>
+                                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                                            <div className="min-w-0">
+                                                <p className="font-medium text-slate-700 dark:text-slate-300 truncate">
+                                                    {company.admin?.name || 'Admin'}
+                                                </p>
+                                                <p className="truncate">{company.admin?.email}</p>
+                                            </div>
+                                            <StatusBadge tone="brand">{company.employeeCount || 0} Staff</StatusBadge>
+                                        </div>
+                                        <div className="flex items-center justify-end gap-1 pt-2 border-t border-slate-100 dark:border-white/[0.06]">
+                                            <button
+                                                type="button"
+                                                onClick={() => setOverrideCompany(company)}
+                                                className="p-2 rounded-lg text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-500/10 cursor-pointer"
+                                                title="Reset Admin Password"
+                                                aria-label="Reset Admin Password"
+                                            >
+                                                <Lock size={15} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditingCompany(company)}
+                                                className="p-2 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 cursor-pointer"
+                                                title="Edit Company"
+                                                aria-label="Edit Company"
+                                            >
+                                                <Edit3 size={15} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleToggleStatus(company.id)}
+                                                className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                                                title={company.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                                                aria-label={company.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                                            >
+                                                {company.status === 'ACTIVE' ? <ShieldAlert size={15} /> : <Unlock size={15} />}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setDeletingCompany(company)}
+                                                className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                                                title="Delete Company"
+                                                aria-label="Delete Company"
+                                            >
+                                                <Trash2 size={15} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* Desktop Table */}
+                            <div className="hidden md:block overflow-x-auto">
                                 <table className="w-full text-left border-collapse">
                                     <thead>
                                         <tr className="border-b border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-semibold text-slate-500 dark:text-slate-400">

@@ -353,23 +353,23 @@ const DashboardView = ({ onNavigate, onPendingCountChange }) => {
                                                     type="button"
                                                     onMouseEnter={() => setActiveDayIdx(i)}
                                                     onClick={() => setActiveDayIdx(i)}
-                                                    className={`flex-1 flex flex-col items-center gap-2 px-1 pt-2 pb-1 rounded-xl transition-colors cursor-pointer ${
+                                                    className={`flex-1 flex flex-col items-center gap-2 px-0.5 sm:px-1 pt-2 pb-1 rounded-xl transition-colors cursor-pointer ${
                                                         isSelected
                                                             ? 'bg-indigo-50/70 dark:bg-indigo-500/10'
                                                             : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.03]'
                                                     }`}
                                                 >
-                                                    <div className="w-full h-36 flex items-end justify-center gap-1 sm:gap-1.5">
+                                                    <div className="w-full h-36 flex items-end justify-center gap-0.5 sm:gap-1.5">
                                                         <div
-                                                            className="w-2.5 sm:w-3.5 rounded-t-md bg-indigo-600 dark:bg-indigo-500 transition-all duration-500"
+                                                            className="w-1.5 sm:w-3.5 rounded-t-md bg-indigo-600 dark:bg-indigo-500 transition-all duration-500"
                                                             style={{ height: `${Math.max(pPct, d.Present ? 6 : 2)}%` }}
                                                         />
                                                         <div
-                                                            className="w-2.5 sm:w-3.5 rounded-t-md bg-amber-500 transition-all duration-500"
+                                                            className="w-1.5 sm:w-3.5 rounded-t-md bg-amber-500 transition-all duration-500"
                                                             style={{ height: `${Math.max(lPct, d.Leave ? 6 : 2)}%` }}
                                                         />
                                                         <div
-                                                            className="w-2.5 sm:w-3.5 rounded-t-md bg-rose-500/85 transition-all duration-500"
+                                                            className="w-1.5 sm:w-3.5 rounded-t-md bg-rose-500/85 transition-all duration-500"
                                                             style={{ height: `${Math.max(aPct, d.Absent ? 6 : 2)}%` }}
                                                         />
                                                     </div>

@@ -1,14 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from '../api/axios';
-import { Calendar, Clock, RefreshCw, FileEdit, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Calendar, Clock, RefreshCw, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import Skeleton from '../components/Skeleton';
-import { Button, Card, StatCard, StatusBadge, Modal, EmptyState } from '../components/ui';
-
-function toISTYMD(value) {
-    const d = value ? new Date(value) : new Date();
-    return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-}
+import { Button, Card, StatCard, StatusBadge, EmptyState } from '../components/ui';
 
 function formatISTDate(value) {
     if (!value) return '--';
@@ -25,13 +20,6 @@ const MyHistoryView = () => {
     const [logs, setLogs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
-
-    const [regModal, setRegModal] = useState(false);
-    const [regDate, setRegDate] = useState(() => toISTYMD(new Date()));
-    const [regIn, setRegIn] = useState('09:30');
-    const [regOut, setRegOut] = useState('18:30');
-    const [regReason, setRegReason] = useState('');
-    const [submitting, setSubmitting] = useState(false);
 
     const fetchHistory = useCallback(async () => {
         setRefreshing(true);
@@ -69,36 +57,6 @@ const MyHistoryView = () => {
         };
     }, [logs]);
 
-    const openRegularizeForRow = (log) => {
-        setRegDate(toISTYMD(log.checkIn));
-        setRegIn('09:30');
-        setRegOut('18:30');
-        setRegReason('');
-        setRegModal(true);
-    };
-
-    const handleRegularizeSubmit = async (e) => {
-        e.preventDefault();
-        setSubmitting(true);
-        try {
-            const requestedIn = new Date(`${regDate}T${regIn}:00+05:30`).toISOString();
-            const requestedOut = regOut ? new Date(`${regDate}T${regOut}:00+05:30`).toISOString() : undefined;
-            await axios.post('regularization/submit', {
-                attendanceDate: regDate,
-                requestedIn,
-                requestedOut,
-                reason: regReason,
-            });
-            showToast('Regularization request submitted for admin approval.', 'success');
-            setRegModal(false);
-            setRegReason('');
-        } catch (err) {
-            showToast(err.response?.data?.error || 'Failed to submit regularization request.', 'error');
-        } finally {
-            setSubmitting(false);
-        }
-    };
-
     return (
         <div className="max-w-6xl mx-auto flex flex-col gap-6">
             {/* Header */}
@@ -112,19 +70,9 @@ const MyHistoryView = () => {
                     </p>
                 </div>
                 <div className="flex items-center gap-2.5">
-                    <Button
-                        onClick={() => {
-                            setRegDate(toISTYMD(new Date()));
-                            setRegIn('09:30');
-                            setRegOut('18:30');
-                            setRegReason('');
-                            setRegModal(true);
-                        }}
-                    >
-                        <FileEdit size={15} /> Regularize Punch
-                    </Button>
                     <Button variant="secondary" onClick={fetchHistory} title="Refresh">
                         <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+                        Refresh
                     </Button>
                 </div>
             </div>
@@ -185,8 +133,7 @@ const MyHistoryView = () => {
                                         <th className="py-3.5 px-4">Check-Out</th>
                                         <th className="py-3.5 px-4">Work Hrs</th>
                                         <th className="py-3.5 px-4">Notes</th>
-                                        <th className="py-3.5 px-4">Status</th>
-                                        <th className="py-3.5 px-5 text-right">Correction</th>
+                                        <th className="py-3.5 px-5 text-right">Status</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06] text-sm">
@@ -222,20 +169,11 @@ const MyHistoryView = () => {
                                                 <td className="py-3.5 px-4 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
                                                     {hrs !== '--' ? `${hrs}h` : '--'}
                                                 </td>
-                                                <td className="py-3.5 px-4 text-xs text-slate-500 dark:text-slate-400 max-w-[220px] truncate">
+                                                <td className="py-3.5 px-4 text-xs text-slate-500 dark:text-slate-400 max-w-[240px] truncate">
                                                     {l.notes || '--'}
                                                 </td>
-                                                <td className="py-3.5 px-4">
-                                                    <StatusBadge tone={tone}>{l.status}</StatusBadge>
-                                                </td>
                                                 <td className="py-3.5 px-5 text-right">
-                                                    <Button
-                                                        size="sm"
-                                                        variant="secondary"
-                                                        onClick={() => openRegularizeForRow(l)}
-                                                    >
-                                                        Fix Punch
-                                                    </Button>
+                                                    <StatusBadge tone={tone}>{l.status}</StatusBadge>
                                                 </td>
                                             </tr>
                                         );
@@ -284,15 +222,6 @@ const MyHistoryView = () => {
                                         {l.notes && (
                                             <p className="text-xs text-slate-500 dark:text-slate-400">{l.notes}</p>
                                         )}
-                                        <div className="flex justify-end">
-                                            <Button
-                                                size="sm"
-                                                variant="secondary"
-                                                onClick={() => openRegularizeForRow(l)}
-                                            >
-                                                Fix Punch
-                                            </Button>
-                                        </div>
                                     </div>
                                 );
                             })}
@@ -300,70 +229,6 @@ const MyHistoryView = () => {
                     </>
                 )}
             </Card>
-
-            {/* Regularization Modal */}
-            <Modal
-                open={regModal}
-                onClose={() => setRegModal(false)}
-                title="Request Punch Regularization"
-                subtitle="Propose corrected shift times for manager review"
-                size="sm"
-            >
-                <form onSubmit={handleRegularizeSubmit} className="space-y-4">
-                    <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                            Shift Date (IST)
-                        </label>
-                        <input
-                            type="date"
-                            value={regDate}
-                            onChange={(e) => setRegDate(e.target.value)}
-                            required
-                            className="proto-input"
-                        />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                                Correct Check-In
-                            </label>
-                            <input
-                                type="time"
-                                value={regIn}
-                                onChange={(e) => setRegIn(e.target.value)}
-                                required
-                                className="proto-input"
-                            />
-                        </div>
-                        <div>
-                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                                Correct Check-Out
-                            </label>
-                            <input
-                                type="time"
-                                value={regOut}
-                                onChange={(e) => setRegOut(e.target.value)}
-                                className="proto-input"
-                            />
-                        </div>
-                    </div>
-                    <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                            Reason
-                        </label>
-                        <textarea
-                            required
-                            value={regReason}
-                            onChange={(e) => setRegReason(e.target.value)}
-                            placeholder="e.g. Missed check-out during field client call"
-                            className="proto-input min-h-[100px] resize-none"
-                        />
-                    </div>
-                    <Button type="submit" loading={submitting} className="w-full" size="lg">
-                        Submit Regularization
-                    </Button>
-                </form>
-            </Modal>
         </div>
     );
 };

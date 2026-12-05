@@ -134,7 +134,7 @@ const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenF
             : [
                   { id: 'nav-t', group: 'Navigate', label: 'Check In / Out', icon: ShieldCheck, run: () => setView('terminal') },
                   { id: 'nav-h', group: 'Navigate', label: 'My Attendance History', icon: Clock, run: () => setView('my-history') },
-                  { id: 'nav-req', group: 'Navigate', label: 'Leave & Regularize', icon: FileText, run: () => setView('requests') },
+                  { id: 'nav-req', group: 'Navigate', label: 'Leave Requests', icon: FileText, run: () => setView('requests') },
                   { id: 'nav-st', group: 'Navigate', label: 'Profile & Passkeys', icon: Settings, run: () => setView('settings') },
               ];
 
@@ -234,8 +234,21 @@ const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenF
                     </button>
                 </div>
 
-                {/* Right: Network Pill, Theme Toggle, Feedback, Notices & User Popover */}
-                <div className="flex items-center gap-2 sm:gap-2.5">
+                {/* Right: Search (mobile), Network Pill, Theme Toggle, Feedback, Notices & User Popover */}
+                <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setPaletteOpen(true);
+                            setPaletteQuery('');
+                            setActiveIdx(0);
+                        }}
+                        aria-label="Search or jump to"
+                        title="Search or jump to"
+                        className="sm:hidden p-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                        <Search size={17} />
+                    </button>
                     <div
                         className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${
                             isOnline

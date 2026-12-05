@@ -18,16 +18,9 @@ const RequestsView = ({ onPendingChange }) => {
 
     const [showLeaveModal, setShowLeaveModal] = useState(false);
     const [showOutModal, setShowOutModal] = useState(false);
-    const [showRegModal, setShowRegModal] = useState(false);
     const [leaveDates, setLeaveDates] = useState({ start: '', end: '' });
     const [leaveReason, setLeaveReason] = useState('');
     const [outReason, setOutReason] = useState('');
-    const [regForm, setRegForm] = useState({
-        attendanceDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
-        checkInTime: '09:30',
-        checkOutTime: '18:30',
-        reason: '',
-    });
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const fetchR = useCallback(async () => {
@@ -120,37 +113,13 @@ const RequestsView = ({ onPendingChange }) => {
         }
     };
 
-    const handleRegularizationSubmit = async (e) => {
-        e.preventDefault();
-        setIsSubmitting(true);
-        try {
-            const requestedIn = new Date(`${regForm.attendanceDate}T${regForm.checkInTime}:00+05:30`).toISOString();
-            const requestedOut = regForm.checkOutTime
-                ? new Date(`${regForm.attendanceDate}T${regForm.checkOutTime}:00+05:30`).toISOString()
-                : undefined;
-            await axios.post('regularization/submit', {
-                attendanceDate: regForm.attendanceDate,
-                requestedIn,
-                requestedOut,
-                reason: regForm.reason,
-            });
-            showToast('Regularization request submitted.', 'success');
-            setShowRegModal(false);
-            setRegForm((prev) => ({ ...prev, reason: '' }));
-            setRequestType('REGULARIZATION');
-            fetchR();
-        } catch (err) {
-            showToast(err.response?.data?.error || 'Regularization submission failed.', 'error');
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
-
-    const categories = [
-        ...(isAdmin ? [{ id: 'OUT-LOCATION', label: 'Out-of-Office' }] : []),
-        { id: 'LEAVE', label: 'Leave Permission' },
-        { id: 'REGULARIZATION', label: 'Regularization' },
-    ];
+    const categories = isAdmin
+        ? [
+              { id: 'OUT-LOCATION', label: 'Out-of-Office' },
+              { id: 'LEAVE', label: 'Leave Permission' },
+              { id: 'REGULARIZATION', label: 'Regularization' },
+          ]
+        : [{ id: 'LEAVE', label: 'Leave Permission' }];
 
     return (
         <div className="max-w-6xl mx-auto flex flex-col gap-6">
@@ -158,25 +127,20 @@ const RequestsView = ({ onPendingChange }) => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                     <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900 dark:text-white tracking-tight">
-                        {isAdmin ? 'Approvals & Requests' : 'Leave & Regularization'}
+                        {isAdmin ? 'Approvals & Requests' : 'Leave Requests'}
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
                         {isAdmin
                             ? 'Review team leave, remote punch, and time regularization requests'
-                            : 'Submit leave or shift correction requests and track approval status'}
+                            : 'Submit leave requests and track approval status'}
                     </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                     {!isAdmin && (
-                        <>
-                            <Button size="sm" onClick={() => setShowLeaveModal(true)}>
-                                <Plus size={14} /> Apply Leave
-                            </Button>
-                            <Button size="sm" variant="secondary" onClick={() => setShowRegModal(true)}>
-                                <Plus size={14} /> Regularize
-                            </Button>
-                        </>
+                        <Button size="sm" onClick={() => setShowLeaveModal(true)}>
+                            <Plus size={14} /> Apply Leave
+                        </Button>
                     )}
                     <Button size="sm" variant="secondary" onClick={fetchR} title="Refresh">
                         <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
@@ -500,70 +464,6 @@ const RequestsView = ({ onPendingChange }) => {
                     </div>
                     <Button type="submit" loading={isSubmitting} className="w-full" size="lg">
                         Submit Request
-                    </Button>
-                </form>
-            </Modal>
-
-            {/* Regularization Modal */}
-            <Modal
-                open={showRegModal}
-                onClose={() => setShowRegModal(false)}
-                title="Regularize Attendance"
-                subtitle="Request corrected Check-In / Check-Out timestamps (IST)"
-                size="sm"
-            >
-                <form onSubmit={handleRegularizationSubmit} className="space-y-4">
-                    <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                            Shift Date (IST)
-                        </label>
-                        <input
-                            type="date"
-                            value={regForm.attendanceDate}
-                            onChange={(e) => setRegForm({ ...regForm, attendanceDate: e.target.value })}
-                            required
-                            className="proto-input"
-                        />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                                Check-In Time
-                            </label>
-                            <input
-                                type="time"
-                                value={regForm.checkInTime}
-                                onChange={(e) => setRegForm({ ...regForm, checkInTime: e.target.value })}
-                                required
-                                className="proto-input"
-                            />
-                        </div>
-                        <div>
-                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                                Check-Out Time
-                            </label>
-                            <input
-                                type="time"
-                                value={regForm.checkOutTime}
-                                onChange={(e) => setRegForm({ ...regForm, checkOutTime: e.target.value })}
-                                className="proto-input"
-                            />
-                        </div>
-                    </div>
-                    <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                            Reason
-                        </label>
-                        <textarea
-                            value={regForm.reason}
-                            onChange={(e) => setRegForm({ ...regForm, reason: e.target.value })}
-                            placeholder="Explain missed check-in / check-out..."
-                            required
-                            className="proto-input min-h-[90px] resize-none"
-                        />
-                    </div>
-                    <Button type="submit" loading={isSubmitting} className="w-full" size="lg">
-                        Submit Regularization
                     </Button>
                 </form>
             </Modal>

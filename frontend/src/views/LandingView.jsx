@@ -50,10 +50,10 @@ const LandingView = ({ onLogin, onSignup }) => {
     // Sandbox and ROI States
     const [numEmployees, setNumEmployees] = useState(50);
     const [hourlyWage, setHourlyWage] = useState(250);
-    const [nodeLocation, setNodeLocation] = useState({ x: 180, y: 150 });
+    const [nodeLocation, setNodeLocation] = useState({ x: 190, y: 140 });
 
-    const cx = 150;
-    const cy = 140;
+    const cx = 160;
+    const cy = 130;
     const dx = nodeLocation.x - cx;
     const dy = nodeLocation.y - cy;
     const distance = Math.sqrt(dx * dx + dy * dy);
@@ -607,13 +607,13 @@ const LandingView = ({ onLogin, onSignup }) => {
                             </p>
 
                             <svg
-                                width="100%"
-                                height="250"
-                                className="bg-slate-950 rounded-2xl border border-slate-800 cursor-crosshair overflow-hidden mb-4"
+                                viewBox="0 0 320 260"
+                                preserveAspectRatio="xMidYMid meet"
+                                className="w-full h-auto aspect-[320/260] bg-slate-950 rounded-2xl border border-slate-800 cursor-crosshair overflow-hidden mb-4"
                                 onClick={(e) => {
                                     const rect = e.currentTarget.getBoundingClientRect();
-                                    const x = Math.round(e.clientX - rect.left);
-                                    const y = Math.round(e.clientY - rect.top);
+                                    const x = Math.round(((e.clientX - rect.left) / rect.width) * 320);
+                                    const y = Math.round(((e.clientY - rect.top) / rect.height) * 260);
                                     setNodeLocation({ x, y });
                                 }}
                             >

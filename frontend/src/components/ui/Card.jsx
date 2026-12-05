@@ -7,7 +7,7 @@ export const Card = ({ children, className = '', onClick, padded = true }) => (
     <div
         onClick={onClick}
         className={`bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl shadow-sm transition-all duration-200 ${
-            padded ? 'p-5 sm:p-6' : ''
+            padded ? 'p-4 sm:p-6' : ''
         } ${onClick ? 'cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-500/40 hover:shadow-md' : ''} ${className}`}
     >
         {children}
@@ -42,23 +42,23 @@ export const StatCard = ({
                 active ? 'ring-2 ring-indigo-500/40 border-indigo-400 dark:border-indigo-500/60' : ''
             } ${className}`}
         >
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start justify-between gap-2.5 sm:gap-4">
                 <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">
+                    <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">
                         {label}
                     </p>
-                    <p className="mt-2 text-2xl sm:text-3xl font-bold font-display text-slate-900 dark:text-white tabular-nums tracking-tight">
+                    <p className="mt-1.5 sm:mt-2 text-xl sm:text-3xl font-bold font-display text-slate-900 dark:text-white tabular-nums tracking-tight">
                         {value}
                     </p>
                     {hint && (
-                        <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                        <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                             {hint}
                         </p>
                     )}
                 </div>
                 {Icon && (
-                    <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${iconTones[tone] || iconTones.brand}`}>
-                        <Icon size={20} />
+                    <div className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${iconTones[tone] || iconTones.brand}`}>
+                        <Icon size={18} className="sm:w-5 sm:h-5" />
                     </div>
                 )}
             </div>

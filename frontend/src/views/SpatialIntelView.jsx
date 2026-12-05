@@ -232,17 +232,17 @@ const SpatialIntelView = () => {
 
             {/* Map & Summary Side Card */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                <Card padded={false} className="lg:col-span-9 min-h-[340px] sm:min-h-[400px] relative overflow-hidden">
+                <Card padded={false} className="lg:col-span-9 h-[320px] sm:h-[420px] relative overflow-hidden">
                     {loading ? (
-                        <div className="w-full h-full min-h-[360px] p-4 bg-white dark:bg-slate-900">
-                            <Skeleton height="100%" className="min-h-[328px]" />
+                        <div className="w-full h-full p-4 bg-white dark:bg-slate-900">
+                            <Skeleton height="100%" className="h-full" />
                         </div>
                     ) : (
                         <MapContainer
                             center={defaultCenter}
                             zoom={offices.length > 0 ? 11 : 4}
                             className={isDark ? 'twishh-dark-map' : 'twishh-light-map'}
-                            style={{ height: '100%', minHeight: '360px', width: '100%' }}
+                            style={{ height: '100%', width: '100%' }}
                         >
                             <TileLayer
                                 url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -272,8 +272,8 @@ const SpatialIntelView = () => {
                     )}
 
                     {/* Map Legend Overlay */}
-                    <div className="absolute bottom-4 left-4 z-[900] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-white/10 rounded-xl p-3.5 shadow-lg text-xs space-y-2">
-                        <p className="font-bold text-slate-800 dark:text-white text-[11px] uppercase tracking-wider">
+                    <div className="absolute bottom-2.5 left-2.5 sm:bottom-4 sm:left-4 z-[900] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-white/10 rounded-xl p-2.5 sm:p-3.5 shadow-lg text-[11px] sm:text-xs space-y-1 sm:space-y-2">
+                        <p className="font-bold text-slate-800 dark:text-white text-[10px] sm:text-[11px] uppercase tracking-wider">
                             Map Legend
                         </p>
                         <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">

@@ -63,7 +63,7 @@ const EmployeeSelector = ({ employees = [], selectedUser, setSelectedUser }) => 
             </button>
 
             {isOpen && (
-                <div className="absolute top-full mt-1.5 right-0 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl z-[120] overflow-hidden">
+                <div className="absolute top-full mt-1.5 left-0 sm:left-auto sm:right-0 w-72 max-w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl z-[120] overflow-hidden">
                     <div className="p-2.5 border-b border-slate-100 dark:border-white/10 bg-slate-50/70 dark:bg-slate-950/40">
                         <div className="relative">
                             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
