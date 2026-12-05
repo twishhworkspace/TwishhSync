@@ -1,55 +1,75 @@
 import React from 'react';
 import { TrendingUp, Calendar, Clock, Zap } from 'lucide-react';
 import Skeleton from '../Skeleton';
+import { Card } from '../ui';
 
 const StatsCards = ({ loading, stats }) => {
     if (!loading && !stats) return null;
 
-    const colorMap = {
-        violet: { border: 'border-violet-500/10', text: 'text-violet-500' },
-        emerald: { border: 'border-emerald-500/10', text: 'text-emerald-500' },
-        amber: { border: 'border-amber-500/10', text: 'text-amber-500' },
-        rose: { border: 'border-rose-500/10', text: 'text-rose-500' }
-    };
-
     const cards = [
-        { icon: TrendingUp, color: 'violet', label: 'Punctuality', val: (stats?.punctuality ?? 0) + '%' },
-        { icon: Calendar, color: 'emerald', label: 'Attendance', val: (stats?.totalDays ?? 0) + ' Days' },
-        { icon: Clock, color: 'amber', label: 'Avg Start', val: stats?.avgCheckIn || '--:--' },
-        { icon: Zap, color: 'rose', label: 'Total Hours', val: stats?.totalHours || '0 hrs' }
+        {
+            icon: TrendingUp,
+            tone: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400',
+            label: 'Punctuality',
+            val: `${stats?.punctuality ?? 0}%`,
+            progress: stats?.punctuality ?? 0,
+        },
+        {
+            icon: Calendar,
+            tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400',
+            label: 'Days Covered',
+            val: `${stats?.totalDays ?? 0} Days`,
+        },
+        {
+            icon: Clock,
+            tone: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
+            label: 'Avg Check-In',
+            val: stats?.avgCheckIn || '--:--',
+        },
+        {
+            icon: Zap,
+            tone: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400',
+            label: 'Total Hours',
+            val: `${stats?.totalHours || '0'} hrs`,
+        },
     ];
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            {cards.map((s, idx) => {
-                const theme = colorMap[s.color] || colorMap.violet;
-                return (
-                <div key={idx} className={`glass-panel p-6 ${theme.border}`}>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {cards.map((s, idx) => (
+                <Card key={idx}>
                     {loading ? (
-                        <>
-                            <div className="flex justify-between mb-4">
-                                <Skeleton variant="circle" width={18} height={18} />
-                                <Skeleton width={60} height={10} />
-                            </div>
-                            <Skeleton width="40%" height={24} />
-                        </>
+                        <div className="space-y-3">
+                            <Skeleton width={90} height={14} />
+                            <Skeleton width={60} height={28} />
+                        </div>
                     ) : (
                         <>
-                            <div className="flex justify-between items-start mb-2">
-                                <s.icon className={theme.text} size={18} />
-                                <span className={`text-[10px] font-black ${theme.text} uppercase tracking-widest`}>{s.label}</span>
+                            <div className="flex items-start justify-between gap-3">
+                                <div>
+                                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                                        {s.label}
+                                    </p>
+                                    <p className="mt-2 text-2xl font-bold font-display text-slate-900 dark:text-white tabular-nums">
+                                        {s.val}
+                                    </p>
+                                </div>
+                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${s.tone}`}>
+                                    <s.icon size={18} />
+                                </div>
                             </div>
-                            <h4 className="text-2xl font-black italic text-white">{s.val}</h4>
-                            {idx === 0 && (
-                                <div className="w-full bg-white/5 h-1 mt-4 rounded-full overflow-hidden">
-                                    <div className="bg-violet-500 h-full transition-all duration-1000" style={{ width: `${stats?.punctuality ?? 0}%` }}></div>
+                            {typeof s.progress === 'number' && (
+                                <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 mt-3 rounded-full overflow-hidden">
+                                    <div
+                                        className="bg-indigo-600 dark:bg-indigo-400 h-full transition-all duration-700"
+                                        style={{ width: `${s.progress}%` }}
+                                    />
                                 </div>
                             )}
                         </>
                     )}
-                </div>
-                );
-            })}
+                </Card>
+            ))}
         </div>
     );
 };

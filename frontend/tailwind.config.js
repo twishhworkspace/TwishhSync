@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
@@ -7,18 +8,20 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary: '#3b82f6',
-        secondary: '#8b5cf6',
-        accent: '#f43f5e',
+        primary: '#4F46E5',
+        secondary: '#7C3AED',
+        accent: '#F43F5E',
         'k-navy': '#002D5B',
         'k-gold': '#FDB913',
         'k-red': '#D24B51',
         'k-cream': '#FEF9E7',
       },
       fontFamily: {
-        sans: ['Outfit', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
         'k-primary': ['Inter', 'sans-serif'],
-        'k-secondary': ['DM Sans', 'Manrope', 'sans-serif'],
+        'k-secondary': ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
       },
       animation: {
         'shimmer': 'shimmer 2s infinite linear',
@@ -31,4 +34,4 @@ export default {
     },
   },
   plugins: [],
-}
+};

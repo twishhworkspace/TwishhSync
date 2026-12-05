@@ -1,13 +1,26 @@
-import React, { useState } from 'react';
-import { Bug, X, Send, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from '../api/axios';
+import Button from './ui/Button';
 
-const GlobalBugReport = () => {
-    const [isOpen, setIsOpen] = useState(false);
+/**
+ * Feedback & Bug Report modal triggered cleanly from Topbar / Command Palette
+ * so it never blocks table action menus or mobile controls.
+ */
+const GlobalBugReport = ({ open, onClose }) => {
     const [category, setCategory] = useState('BUG');
     const [message, setMessage] = useState('');
-    const [status, setStatus] = useState('IDLE'); // IDLE, SENDING, SUCCESS, ERROR
+    const [status, setStatus] = useState('IDLE'); // IDLE | SENDING | SUCCESS | ERROR
+
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (e) => {
+            if (e.key === 'Escape') onClose?.();
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -16,128 +29,121 @@ const GlobalBugReport = () => {
             await axios.post('auth/report-bug', { category, message });
             setStatus('SUCCESS');
             setTimeout(() => {
-                setIsOpen(false);
+                onClose?.();
                 setStatus('IDLE');
                 setMessage('');
-            }, 3000);
+            }, 1600);
         } catch (err) {
             console.error('Report Failure:', err);
             setStatus('ERROR');
-            setTimeout(() => setStatus('IDLE'), 3000);
+            setTimeout(() => setStatus('IDLE'), 2200);
         }
     };
 
+    const categories = [
+        { id: 'BUG', label: 'Bug Report' },
+        { id: 'UPLINK', label: 'Connection Issue' },
+        { id: 'IDEATION', label: 'Feature Request' },
+    ];
+
     return (
-        <>
-            {/* Pulsing Alert Hub Trigger */}
-            <motion.button 
-                onClick={() => setIsOpen(true)}
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.9 }}
-                className="fixed bottom-6 right-6 w-14 h-14 bg-violet-600 text-white rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(124,58,237,0.5)] z-[9999] group overflow-hidden"
-            >
-                <Bug size={24} className="group-hover:rotate-12 transition-transform" />
-                <motion.div 
-                    animate={{ scale: [1, 1.5, 1], opacity: [0.5, 0, 0.5] }}
-                    transition={{ duration: 2, repeat: Infinity }}
-                    className="absolute inset-0 border-2 border-violet-400 rounded-full"
-                />
-            </motion.button>
-
-            <AnimatePresence>
-                {isOpen && (
-                    <div className="fixed inset-0 flex items-center justify-center z-[10000] p-4 bg-black/80 backdrop-blur-sm">
-                        <motion.div 
-                            initial={{ opacity: 0, scale: 0.9, y: 20 }}
-                            animate={{ opacity: 1, scale: 1, y: 0 }}
-                            exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                            className="w-full max-w-md bg-slate-900 border border-white/10 rounded-[2rem] overflow-hidden shadow-2xl relative"
-                        >
-                            <div className="p-8">
-                                <button 
-                                    onClick={() => setIsOpen(false)}
-                                    className="absolute top-6 right-6 text-slate-500 hover:text-white transition-colors"
-                                >
-                                    <X size={20} />
-                                </button>
-
-                                <div className="flex items-center gap-3 mb-8">
-                                    <div className="w-10 h-10 bg-violet-500/10 rounded-xl flex items-center justify-center">
-                                        <ShieldAlert className="text-violet-500" size={20} />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-xl font-black text-white italic uppercase tracking-tight">Direct Uplink</h3>
-                                        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Report bugs to Master Control</p>
-                                    </div>
-                                </div>
-
-                                <form onSubmit={handleSubmit} className="space-y-6">
-                                    <div>
-                                        <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3 block">Signal Category</label>
-                                        <div className="grid grid-cols-3 gap-2">
-                                            {['BUG', 'UPLINK', 'IDEATION'].map(cat => (
-                                                <button
-                                                    key={cat}
-                                                    type="button"
-                                                    onClick={() => setCategory(cat)}
-                                                    className={`py-2 px-3 rounded-xl text-[9px] font-black transition-all border ${
-                                                        category === cat 
-                                                        ? 'bg-violet-600 border-violet-500 text-white' 
-                                                        : 'bg-white/5 border-white/5 text-slate-500 hover:bg-white/10'
-                                                    }`}
-                                                >
-                                                    {cat}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-
-                                    <div>
-                                        <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3 block">Incident Details</label>
-                                        <textarea 
-                                            required
-                                            value={message}
-                                            onChange={(e) => setMessage(e.target.value)}
-                                            placeholder="Describe the bug or problem in detail..."
-                                            className="w-full bg-black/50 border border-white/10 rounded-2xl p-4 text-sm text-white placeholder:text-slate-700 min-h-[120px] focus:outline-none focus:border-violet-500/50 transition-colors resize-none"
-                                        />
-                                    </div>
-
-                                    <button 
-                                        disabled={status !== 'IDLE'}
-                                        type="submit"
-                                        className={`w-full h-14 ${status === 'ERROR' ? 'bg-rose-600' : 'bg-violet-600 hover:bg-violet-500'} disabled:opacity-50 text-white rounded-2xl font-black uppercase tracking-[0.2em] transition-all flex items-center justify-center gap-3`}
-                                    >
-                                        {status === 'SENDING' ? (
-                                            <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                                        ) : status === 'SUCCESS' ? (
-                                            <>
-                                                <CheckCircle2 size={20} />
-                                                TRANSMITTED
-                                            </>
-                                        ) : status === 'ERROR' ? (
-                                            <span>TRANSMISSION FAILED</span>
-                                        ) : (
-                                            <>
-                                                <Send size={18} />
-                                                INITIALIZE UPLINK
-                                            </>
-                                        )}
-                                    </button>
-                                </form>
-                            </div>
-
-                            {/* Decorative Sub-footer */}
-                            <div className="bg-white/5 p-4 border-t border-white/5 text-center px-8">
-                                <p className="text-[8px] font-bold text-slate-600 uppercase tracking-widest leading-relaxed">
-                                    Strategic reporting ensures platform stability. All data is routed through the master control secure registry.
+        <AnimatePresence>
+            {open && (
+                <div
+                    className="fixed inset-0 flex items-center justify-center z-[10000] p-4 bg-slate-900/50 dark:bg-slate-950/75 backdrop-blur-sm"
+                    onClick={onClose}
+                >
+                    <motion.div
+                        initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.96, y: 12 }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden shadow-2xl"
+                    >
+                        <div className="px-6 py-4 border-b border-slate-100 dark:border-white/10 flex items-center justify-between">
+                            <div>
+                                <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+                                    Send Feedback
+                                </h3>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Report a bug or suggest an improvement
                                 </p>
                             </div>
-                        </motion.div>
-                    </div>
-                )}
-            </AnimatePresence>
-        </>
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                aria-label="Close feedback dialog"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+                            <div>
+                                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 block">
+                                    Category
+                                </label>
+                                <div className="grid grid-cols-3 gap-2">
+                                    {categories.map((cat) => (
+                                        <button
+                                            key={cat.id}
+                                            type="button"
+                                            onClick={() => setCategory(cat.id)}
+                                            className={`py-2 px-2.5 rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
+                                                category === cat.id
+                                                    ? 'bg-indigo-50 border-indigo-500 text-indigo-700 dark:bg-indigo-500/20 dark:border-indigo-400 dark:text-indigo-300'
+                                                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:border-white/10 dark:text-slate-300'
+                                            }`}
+                                        >
+                                            {cat.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 block">
+                                    Details
+                                </label>
+                                <textarea
+                                    required
+                                    value={message}
+                                    onChange={(e) => setMessage(e.target.value)}
+                                    placeholder="Describe the issue or idea..."
+                                    className="proto-input min-h-[120px] resize-none"
+                                />
+                            </div>
+
+                            <Button
+                                type="submit"
+                                disabled={status !== 'IDLE'}
+                                loading={status === 'SENDING'}
+                                variant={status === 'ERROR' ? 'danger' : status === 'SUCCESS' ? 'success' : 'primary'}
+                                className="w-full"
+                            >
+                                {status === 'SUCCESS' ? (
+                                    <>
+                                        <CheckCircle2 size={16} />
+                                        Feedback sent
+                                    </>
+                                ) : status === 'ERROR' ? (
+                                    <>
+                                        <AlertCircle size={16} />
+                                        Failed to send
+                                    </>
+                                ) : (
+                                    <>
+                                        <Send size={15} />
+                                        Submit feedback
+                                    </>
+                                )}
+                            </Button>
+                        </form>
+                    </motion.div>
+                </div>
+            )}
+        </AnimatePresence>
     );
 };
 

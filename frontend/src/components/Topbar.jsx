@@ -1,34 +1,47 @@
-import React from 'react';
-import { 
-    LayoutDashboard, 
-    Users, 
-    Briefcase, 
-    MapPin, 
-    FileText, 
-    ShieldCheck, 
-    Settings, 
-    Activity,
+import React, { useState, useEffect, useMemo } from 'react';
+import {
     Wifi,
     WifiOff,
     Bell,
     ChevronRight,
     Search,
-    Menu
+    Menu,
+    Sun,
+    Moon,
+    X,
+    Settings,
+    MessageSquarePlus,
+    LayoutDashboard,
+    Users,
+    Briefcase,
+    Map,
+    FileText,
+    ShieldCheck,
+    Radio,
+    Clock,
+    CornerDownLeft,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from '../api/axios';
-import { useState, useEffect } from 'react';
+import { useTheme } from '../context/ThemeContext';
 
-const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalSearch }) => {
+const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenFeedback }) => {
+    const { isDark, toggleTheme } = useTheme();
     const [isOnline, setIsOnline] = useState(navigator.onLine);
     const [notifications, setNotifications] = useState([]);
-    
     const [employees, setEmployees] = useState([]);
-    
     const [showHistory, setShowHistory] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
     const [showProfileCard, setShowProfileCard] = useState(false);
-    
+
+    // Command Palette Modal (Ctrl+K / Cmd+K)
+    const [paletteOpen, setPaletteOpen] = useState(false);
+    const [paletteQuery, setPaletteQuery] = useState('');
+    const [activeIdx, setActiveIdx] = useState(0);
+
+    const isAdmin = user?.role === 'ADMIN' || user?.role === 'COMPANY_ADMIN';
+    const isSuper = user?.role === 'SUPER_ADMIN';
+
     useEffect(() => {
         const handleOnline = () => setIsOnline(true);
         const handleOffline = () => setIsOnline(false);
@@ -41,18 +54,31 @@ const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalS
     }, []);
 
     useEffect(() => {
+        const onKeyDown = (e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                setPaletteOpen((prev) => !prev);
+                setPaletteQuery('');
+                setActiveIdx(0);
+            } else if (e.key === 'Escape') {
+                setPaletteOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
+    useEffect(() => {
         const fetchData = async () => {
             try {
-                if (user?.role === 'SUPER_ADMIN') {
-                    return;
-                }
+                if (user?.role === 'SUPER_ADMIN') return;
                 if (user?.role !== 'EMPLOYEE') {
                     const empRes = await axios.get('admin/employees');
-                    setEmployees(empRes.data);
+                    setEmployees(Array.isArray(empRes.data) ? empRes.data : []);
                 }
                 const noticeRes = await axios.get('attendance/notices');
-                setNotifications(noticeRes.data);
-                setUnreadCount(noticeRes.data.length);
+                setNotifications(Array.isArray(noticeRes.data) ? noticeRes.data : []);
+                setUnreadCount((noticeRes.data || []).length);
             } catch (err) {
                 console.error('System Sync Failed:', err);
             }
@@ -65,323 +91,492 @@ const Topbar = ({ user, view, setView, onToggleSidebar, globalSearch, setGlobalS
         setUnreadCount(0);
     };
 
-    const handleProfileClick = () => {
-        setShowProfileCard(prev => !prev);
+    const viewTitles = {
+        dashboard: 'Dashboard',
+        personnel: 'Employees',
+        departments: 'Departments',
+        offices: 'Office Locations',
+        reports: 'Attendance Logs',
+        'spatial-intel': 'Office Locations',
+        requests: 'Pending Approvals',
+        support: 'Support',
+        terminal: 'Check In / Out',
+        'my-history': 'My Attendance',
+        settings: 'Settings',
+        notices: 'Notices & Holidays',
+        'master-dashboard': 'Platform Overview',
+        'master-companies': 'Companies',
+        'support-hub': 'Support Center',
+        broadcasts: 'System Alerts',
+        'master-profile': 'Master Admin Profile',
     };
 
-    const searchResults = globalSearch.length > 1 ? employees.filter(e => 
-        e.name.toLowerCase().includes(globalSearch.toLowerCase()) ||
-        e.email.toLowerCase().includes(globalSearch.toLowerCase())
-    ).slice(0, 5) : [];
+    const paletteCommands = useMemo(() => {
+        const q = paletteQuery.toLowerCase().trim();
+        const navActions = isSuper
+            ? [
+                  { id: 'nav-md', group: 'Navigate', label: 'Platform Overview', icon: LayoutDashboard, run: () => setView('master-dashboard') },
+                  { id: 'nav-mc', group: 'Navigate', label: 'Companies', icon: Users, run: () => setView('master-companies') },
+                  { id: 'nav-ms', group: 'Navigate', label: 'Support Center', icon: MessageSquarePlus, run: () => setView('support-hub') },
+                  { id: 'nav-mb', group: 'Navigate', label: 'System Alerts', icon: Radio, run: () => setView('broadcasts') },
+              ]
+            : isAdmin
+            ? [
+                  { id: 'nav-d', group: 'Navigate', label: 'Dashboard', icon: LayoutDashboard, run: () => setView('dashboard') },
+                  { id: 'nav-r', group: 'Navigate', label: 'Attendance Logs', icon: FileText, run: () => setView('reports') },
+                  { id: 'nav-a', group: 'Navigate', label: 'Pending Approvals', icon: ShieldCheck, run: () => setView('requests') },
+                  { id: 'nav-p', group: 'Navigate', label: 'Employees', icon: Users, run: () => setView('personnel') },
+                  { id: 'nav-dp', group: 'Navigate', label: 'Departments', icon: Briefcase, run: () => setView('departments') },
+                  { id: 'nav-sp', group: 'Navigate', label: 'Office Locations & Map', icon: Map, run: () => setView('spatial-intel') },
+                  { id: 'nav-n', group: 'Navigate', label: 'Notices & Holidays', icon: Radio, run: () => setView('notices') },
+                  { id: 'nav-st', group: 'Navigate', label: 'Settings', icon: Settings, run: () => setView('settings') },
+              ]
+            : [
+                  { id: 'nav-t', group: 'Navigate', label: 'Check In / Out', icon: ShieldCheck, run: () => setView('terminal') },
+                  { id: 'nav-h', group: 'Navigate', label: 'My Attendance History', icon: Clock, run: () => setView('my-history') },
+                  { id: 'nav-req', group: 'Navigate', label: 'Leave & Regularize', icon: FileText, run: () => setView('requests') },
+                  { id: 'nav-st', group: 'Navigate', label: 'Profile & Passkeys', icon: Settings, run: () => setView('settings') },
+              ];
 
-    const viewTitles = {
-        'dashboard': 'Main Dashboard',
-        'personnel': 'Employee List',
-        'departments': 'Departments',
-        'offices': 'Office Locations',
-        'reports': 'Attendance Records',
-        'spatial-intel': 'Live Location Map',
-        'requests': 'Pending Approvals',
-        'support': 'Get Support',
-        'terminal': 'Mark Attendance',
-        'my-history': 'My Attendance History',
-        'settings': 'Account Settings',
-        'notices': 'Notices & Holidays',
-        'master-dashboard': 'Master Control',
-        'master-companies': 'Companies Registry',
-        'support-hub': 'Support Hub',
-        'broadcasts': 'System Broadcasts',
-        'master-profile': 'Master Admin Profile'
+        const quickCmds = [
+            {
+                id: 'cmd-theme',
+                group: 'Actions',
+                label: isDark ? 'Switch to Crisp Light Mode' : 'Switch to Dark Mode',
+                icon: isDark ? Sun : Moon,
+                run: toggleTheme,
+            },
+            {
+                id: 'cmd-feedback',
+                group: 'Actions',
+                label: 'Send Feedback or Report Bug',
+                icon: MessageSquarePlus,
+                run: () => onOpenFeedback?.(),
+            },
+        ];
+
+        const empMatches =
+            isAdmin && q.length >= 1
+                ? employees
+                      .filter(
+                          (e) =>
+                              e.name?.toLowerCase().includes(q) ||
+                              e.email?.toLowerCase().includes(q)
+                      )
+                      .slice(0, 5)
+                      .map((e) => ({
+                          id: `emp-${e.id}`,
+                          group: 'Employees',
+                          label: `${e.name} (${e.email})`,
+                          icon: Users,
+                          run: () => {
+                              setGlobalSearch(e.name);
+                              setView('personnel');
+                          },
+                      }))
+                : [];
+
+        const combined = [...empMatches, ...navActions, ...quickCmds];
+        if (!q) return combined.slice(0, 9);
+        return combined.filter(
+            (item) =>
+                item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q)
+        );
+    }, [paletteQuery, isSuper, isAdmin, employees, isDark, setView, toggleTheme, onOpenFeedback, setGlobalSearch]);
+
+    const runPaletteItem = (item) => {
+        if (!item) return;
+        item.run?.();
+        setPaletteOpen(false);
+        setPaletteQuery('');
     };
 
     return (
         <>
-        <header className="h-20 border-b border-white/5 flex items-center justify-between px-4 md:px-8 relative z-[150] bg-slate-950/50 backdrop-blur-md">
-            {/* Left: Breadcrumbs & Search */}
-            <div className="flex items-center gap-2 md:gap-6">
-                <button 
-                    onClick={onToggleSidebar}
-                    className="lg:hidden p-2 text-slate-500 hover:text-white transition-colors"
-                >
-                    <Menu size={20} />
-                </button>
-                <div className="hidden md:flex items-center gap-2 text-slate-500 text-[10px] font-black uppercase tracking-widest">
-                    <span className="text-white italic">Twishh<span className="text-violet-500">Sync</span></span>
-                    <ChevronRight size={10} />
-                    <span className="text-white italic">{viewTitles[view] || 'Terminal'}</span>
-                </div>
-                
-                <div className="hidden md:block h-8 w-[1px] bg-white/5 mx-2" />
-
-                {user?.role !== 'EMPLOYEE' && user?.role !== 'SUPER_ADMIN' && (
-                    <div className="relative group">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-600 group-hover:text-violet-500 transition-colors" size={14} />
-                        <input 
-                            type="text" 
-                            placeholder="Search..." 
-                            value={globalSearch || ''}
-                            onChange={(e) => setGlobalSearch(e.target.value)}
-                            className="bg-white/5 border border-white/5 rounded-xl py-2 pl-10 pr-4 text-[10px] font-bold text-white outline-none focus:border-violet-500/30 transition-all w-28 md:w-64"
-                            autoComplete="off"
-                        />
-                        
-                        <AnimatePresence>
-                            {searchResults.length > 0 && (
-                                <motion.div 
-                                    initial={{ opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    exit={{ opacity: 0, y: 10 }}
-                                    className="absolute top-full left-0 mt-2 w-72 bg-slate-950 border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50 p-2"
-                                >
-                                    <div className="px-3 py-2 border-b border-white/5 mb-1">
-                                        <span className="text-[8px] font-black text-slate-600 uppercase tracking-widest">Matched Employees</span>
-                                    </div>
-                                    {searchResults.map(e => (
-                                        <button 
-                                            key={e.id}
-                                            onClick={() => {
-                                                setGlobalSearch(e.name);
-                                                setView('personnel');
-                                            }}
-                                            className="w-full flex items-center gap-3 p-3 hover:bg-white/5 rounded-xl transition-all group/res"
-                                        >
-                                            <div className="w-8 h-8 rounded-lg bg-violet-600/20 flex items-center justify-center text-violet-500 font-black italic text-[10px]">
-                                                {e.name.charAt(0)}
-                                            </div>
-                                            <div className="text-left">
-                                                <p className="text-[10px] font-bold text-white group-hover/res:text-violet-400 transition-colors">{e.name}</p>
-                                                <p className="text-[8px] text-slate-600 uppercase">{e.email}</p>
-                                            </div>
-                                        </button>
-                                    ))}
-                                    <button 
-                                        onClick={() => setView('personnel')}
-                                        className="w-full p-2 mt-1 text-[8px] font-black text-violet-500 hover:text-white transition-colors uppercase tracking-tighter text-center"
-                                    >
-                                        View All Employees
-                                    </button>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-                    </div>
-                )}
-
-            </div>
-
-            {/* Right: Metrics & Identity */}
-            <div className="flex items-center gap-3 md:gap-6">
-                {/* Status Indicator */}
-                <div className="hidden sm:flex items-center gap-4 px-4 py-2 bg-white/5 rounded-2xl border border-white/5">
-                    <div className="flex items-center gap-2">
-                        {isOnline ? (
-                            <Wifi size={14} className="text-emerald-500 animate-pulse" />
-                        ) : (
-                            <WifiOff size={14} className="text-rose-500" />
-                        )}
-                        <span className={`text-[9px] font-black uppercase tracking-tighter ${isOnline ? 'text-emerald-500' : 'text-rose-500'}`}>
-                            {isOnline ? 'Connected' : 'Offline Mode'}
-                        </span>
-                    </div>
-                </div>
-
-                {/* Bell Icon Relocated to Right for Better UX */}
-                {user?.role !== 'SUPER_ADMIN' && (
-                <div className="relative">
-                    <button 
-                        onClick={handleOpenHistory}
-                        className={`p-2.5 rounded-xl border border-white/10 bg-white/5 text-slate-400 hover:text-white hover:bg-white/10 hover:border-violet-500/30 transition-all relative group/bell`}
+            <header className="h-16 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between px-4 md:px-7 relative z-[150] bg-white/85 dark:bg-slate-950/85 backdrop-blur-md shrink-0">
+                {/* Left: Menu Trigger, Breadcrumb & Command Palette Trigger */}
+                <div className="flex items-center gap-3 md:gap-5 min-w-0">
+                    <button
+                        type="button"
+                        onClick={onToggleSidebar}
+                        aria-label="Open navigation menu"
+                        className="lg:hidden p-2 -ml-1 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
                     >
-                        <Bell size={18} className="group-hover/bell:animate-bounce" />
-                        {unreadCount > 0 && (
-                            <span className="absolute -top-1 -right-1 w-4 h-4 bg-violet-600 rounded-full text-[8px] font-black flex items-center justify-center text-white border-2 border-slate-950 shadow-[0_0_10px_rgba(139,92,246,0.5)]">
-                                {unreadCount}
-                            </span>
-                        )}
+                        <Menu size={20} />
+                    </button>
+
+                    <div className="flex items-center gap-2 min-w-0">
+                        <span className="hidden md:inline text-xs font-semibold text-slate-400 dark:text-slate-500">
+                            TwishhSync
+                        </span>
+                        <ChevronRight size={14} className="hidden md:inline text-slate-300 dark:text-slate-600" />
+                        <h2 className="text-sm sm:text-base font-bold font-display text-slate-900 dark:text-white truncate">
+                            {viewTitles[view] || 'Workspace'}
+                        </h2>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setPaletteOpen(true);
+                            setPaletteQuery('');
+                            setActiveIdx(0);
+                        }}
+                        className="hidden sm:flex items-center justify-between gap-4 ml-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-white/10 hover:border-indigo-300 dark:hover:border-indigo-500/40 text-xs text-slate-500 dark:text-slate-400 w-48 md:w-64 transition-colors cursor-pointer"
+                    >
+                        <span className="flex items-center gap-2 truncate">
+                            <Search size={14} />
+                            <span>Search or jump to...</span>
+                        </span>
+                        <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 rounded text-slate-500 dark:text-slate-400 shrink-0">
+                            Ctrl+K
+                        </kbd>
                     </button>
                 </div>
-                )}
 
-                {/* User Snapshot */}
-                <div 
-                    onClick={handleProfileClick}
-                    className="flex items-center gap-3 cursor-pointer hover:opacity-80 transition-all select-none"
-                >
-                    <div className="text-right hidden sm:block">
-                        <p className="text-[10px] font-black text-white leading-none uppercase italic">{user?.name}</p>
-                        <p className="text-[8px] font-bold text-slate-600 uppercase mt-1 tracking-tighter">{user?.role?.replace('_', ' ')}</p>
+                {/* Right: Network Pill, Theme Toggle, Feedback, Notices & User Popover */}
+                <div className="flex items-center gap-2 sm:gap-2.5">
+                    <div
+                        className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${
+                            isOnline
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20'
+                                : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20'
+                        }`}
+                    >
+                        {isOnline ? <Wifi size={13} /> : <WifiOff size={13} />}
+                        <span>{isOnline ? 'Online' : 'Offline'}</span>
                     </div>
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-700 flex items-center justify-center text-white font-black italic shadow-lg shadow-violet-900/20">
-                        {user?.name?.charAt(0) || 'U'}
-                    </div>
-                </div>
-            </div>
 
-            <AnimatePresence>
-                {showProfileCard && (
-                    <>
-                        <div 
-                            className="fixed inset-0 z-[190] bg-transparent" 
-                            onClick={() => setShowProfileCard(false)} 
-                        />
-                        
-                        <motion.div
-                            initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                            transition={{ duration: 0.15 }}
-                            className="absolute right-4 md:right-8 top-[5rem] w-80 bg-slate-950/95 border border-white/10 rounded-2xl p-6 shadow-2xl z-[200] backdrop-blur-xl animate-in fade-in slide-in-from-top-2"
+                    <button
+                        type="button"
+                        onClick={() => onOpenFeedback?.()}
+                        aria-label="Send feedback"
+                        title="Send Feedback"
+                        className="p-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                        <MessageSquarePlus size={17} />
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={toggleTheme}
+                        aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                        title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                        className="p-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                        {isDark ? <Sun size={17} className="text-amber-400" /> : <Moon size={17} className="text-slate-700" />}
+                    </button>
+
+                    {user?.role !== 'SUPER_ADMIN' && (
+                        <button
+                            type="button"
+                            onClick={handleOpenHistory}
+                            aria-label="Open notifications"
+                            className="p-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors relative cursor-pointer"
                         >
-                            {/* Profile Header */}
-                            <div className="flex flex-col items-center text-center pb-6 border-b border-white/5">
-                                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-violet-600 to-indigo-700 flex items-center justify-center text-white font-black italic text-xl shadow-lg shadow-violet-900/30 mb-3">
-                                    {user?.name?.charAt(0) || 'U'}
-                                </div>
-                                <h4 className="text-sm font-black text-white uppercase italic tracking-wide">{user?.name}</h4>
-                                <span className="text-[9px] font-bold text-violet-400 bg-violet-500/10 border border-violet-500/20 px-2 py-0.5 rounded-full uppercase tracking-widest mt-1">
-                                    {user?.role?.replace('_', ' ')}
+                            <Bell size={17} />
+                            {unreadCount > 0 && (
+                                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-indigo-600 rounded-full text-[10px] font-bold flex items-center justify-center text-white ring-2 ring-white dark:ring-slate-950">
+                                    {unreadCount}
                                 </span>
-                            </div>
+                            )}
+                        </button>
+                    )}
 
-                            {/* Details Grid */}
-                            <div className="py-6 space-y-4 text-left">
-                                <div className="space-y-1">
-                                    <span className="text-[8px] font-black text-slate-500 uppercase tracking-widest block">Email Address</span>
-                                    <span className="text-xs font-bold text-slate-300">{user?.email || 'N/A'}</span>
-                                </div>
-                                {user?.mobileNumber && (
-                                    <div className="space-y-1">
-                                        <span className="text-[8px] font-black text-slate-500 uppercase tracking-widest block">Mobile Number</span>
-                                        <span className="text-xs font-bold text-slate-300">{user?.mobileNumber}</span>
-                                    </div>
-                                )}
-                                {user?.company?.name && (
-                                    <div className="space-y-1">
-                                        <span className="text-[8px] font-black text-slate-500 uppercase tracking-widest block">Company / Organization</span>
-                                        <span className="text-xs font-bold text-slate-300 uppercase italic">{user?.company?.name}</span>
-                                    </div>
-                                )}
-                                {user?.sector?.name && (
-                                    <div className="space-y-1">
-                                        <span className="text-[8px] font-black text-slate-500 uppercase tracking-widest block">Department</span>
-                                        <span className="text-xs font-bold text-slate-300 uppercase">{user?.sector?.name}</span>
-                                    </div>
-                                )}
-                            </div>
+                    <button
+                        type="button"
+                        onClick={() => setShowProfileCard((prev) => !prev)}
+                        className="flex items-center gap-2.5 pl-1 pr-1.5 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                    >
+                        <div className="text-right hidden sm:block">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white leading-tight">
+                                {user?.name}
+                            </p>
+                            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 capitalize leading-tight">
+                                {user?.role?.toLowerCase().replace(/_/g, ' ')}
+                            </p>
+                        </div>
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold text-sm shadow-sm">
+                            {user?.name?.charAt(0)?.toUpperCase() || 'U'}
+                        </div>
+                    </button>
+                </div>
 
-                            {/* Close Button */}
-                            <button
+                <AnimatePresence>
+                    {showProfileCard && (
+                        <>
+                            <div
+                                className="fixed inset-0 z-[190] bg-transparent"
                                 onClick={() => setShowProfileCard(false)}
-                                className="w-full py-3 bg-white/5 hover:bg-rose-500/10 hover:text-rose-500 border border-white/5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all text-slate-400"
+                            />
+                            <motion.div
+                                initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                                transition={{ duration: 0.15 }}
+                                className="absolute right-4 md:right-7 top-[4.4rem] w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-2xl p-5 shadow-2xl z-[200]"
                             >
-                                Close Info
-                            </button>
+                                <div className="flex flex-col items-center text-center pb-4 border-b border-slate-100 dark:border-white/10">
+                                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold text-xl shadow-md mb-2.5">
+                                        {user?.name?.charAt(0)?.toUpperCase() || 'U'}
+                                    </div>
+                                    <h4 className="text-sm font-bold font-display text-slate-900 dark:text-white">
+                                        {user?.name}
+                                    </h4>
+                                    <span className="mt-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 capitalize">
+                                        {user?.role?.toLowerCase().replace(/_/g, ' ')}
+                                    </span>
+                                </div>
+
+                                <div className="py-4 space-y-3 text-left text-xs">
+                                    <div>
+                                        <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                                            Email
+                                        </span>
+                                        <span className="font-medium text-slate-800 dark:text-slate-200 break-all">
+                                            {user?.email || 'N/A'}
+                                        </span>
+                                    </div>
+                                    {user?.mobileNumber && (
+                                        <div>
+                                            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                                                Mobile
+                                            </span>
+                                            <span className="font-medium font-mono text-slate-800 dark:text-slate-200">
+                                                {user?.mobileNumber}
+                                            </span>
+                                        </div>
+                                    )}
+                                    {user?.company?.name && (
+                                        <div>
+                                            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                                                Company
+                                            </span>
+                                            <span className="font-medium text-slate-800 dark:text-slate-200">
+                                                {user?.company?.name}
+                                            </span>
+                                        </div>
+                                    )}
+                                    {user?.sector?.name && (
+                                        <div>
+                                            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                                                Department
+                                            </span>
+                                            <span className="font-medium text-slate-800 dark:text-slate-200">
+                                                {user?.sector?.name}
+                                            </span>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="flex gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowProfileCard(false);
+                                            setView(user?.role === 'SUPER_ADMIN' ? 'master-profile' : 'settings');
+                                        }}
+                                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 dark:text-indigo-300 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                                    >
+                                        <Settings size={14} />
+                                        Profile
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowProfileCard(false)}
+                                        className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:text-slate-300 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                                    >
+                                        Close
+                                    </button>
+                                </div>
+                            </motion.div>
+                        </>
+                    )}
+                </AnimatePresence>
+            </header>
+
+            {/* Command Palette Modal (Ctrl+K) */}
+            <AnimatePresence>
+                {paletteOpen && (
+                    <div
+                        className="fixed inset-0 z-[3000] bg-slate-900/50 dark:bg-slate-950/75 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
+                        onClick={() => setPaletteOpen(false)}
+                    >
+                        <motion.div
+                            initial={{ opacity: 0, y: -12, scale: 0.97 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -12, scale: 0.97 }}
+                            transition={{ duration: 0.14 }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden"
+                        >
+                            <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-100 dark:border-white/10">
+                                <Search size={17} className="text-slate-400 shrink-0" />
+                                <input
+                                    type="text"
+                                    autoFocus
+                                    value={paletteQuery}
+                                    onChange={(e) => {
+                                        setPaletteQuery(e.target.value);
+                                        setActiveIdx(0);
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'ArrowDown') {
+                                            e.preventDefault();
+                                            setActiveIdx((i) => Math.min(i + 1, Math.max(paletteCommands.length - 1, 0)));
+                                        } else if (e.key === 'ArrowUp') {
+                                            e.preventDefault();
+                                            setActiveIdx((i) => Math.max(i - 1, 0));
+                                        } else if (e.key === 'Enter' && paletteCommands[activeIdx]) {
+                                            e.preventDefault();
+                                            runPaletteItem(paletteCommands[activeIdx]);
+                                        }
+                                    }}
+                                    placeholder="Type a page, action, or employee name..."
+                                    className="flex-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
+                                />
+                                <kbd className="px-2 py-0.5 text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500 rounded">
+                                    ESC
+                                </kbd>
+                            </div>
+
+                            <div className="max-h-[340px] overflow-y-auto p-2 custom-scrollbar">
+                                {paletteCommands.length === 0 ? (
+                                    <p className="py-8 text-center text-xs text-slate-500">
+                                        No matching pages or employees.
+                                    </p>
+                                ) : (
+                                    paletteCommands.map((cmd, idx) => {
+                                        const Icon = cmd.icon;
+                                        const active = idx === activeIdx;
+                                        return (
+                                            <button
+                                                key={cmd.id}
+                                                type="button"
+                                                onMouseEnter={() => setActiveIdx(idx)}
+                                                onClick={() => runPaletteItem(cmd)}
+                                                className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left text-xs sm:text-sm transition-colors cursor-pointer ${
+                                                    active
+                                                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 font-semibold'
+                                                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5'
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <Icon size={16} className="shrink-0 opacity-75" />
+                                                    <span className="truncate">{cmd.label}</span>
+                                                </div>
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                    <span className="text-[11px] text-slate-400 font-medium">
+                                                        {cmd.group}
+                                                    </span>
+                                                    {active && <CornerDownLeft size={13} />}
+                                                </div>
+                                            </button>
+                                        );
+                                    })
+                                )}
+                            </div>
                         </motion.div>
-                    </>
+                    </div>
                 )}
             </AnimatePresence>
-        </header>
 
-        <AnimatePresence>
-            {showHistory && (
-                <div className="fixed inset-0 z-[2000] bg-black/80 backdrop-blur-xl" onClick={() => setShowHistory(false)}>
-                    <motion.div 
-                        initial={{ x: '100%', opacity: 0 }} 
-                        animate={{ x: 0, opacity: 1 }} 
-                        exit={{ x: '100%', opacity: 0 }}
-                        transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                        onClick={e => e.stopPropagation()}
-                        className="absolute right-0 top-0 h-full w-full max-w-2xl bg-slate-950 border-l border-white/10 shadow-[-20px_0_150px_rgba(0,0,0,1)] flex flex-col"
+            {/* Notifications Slide-Over Drawer */}
+            <AnimatePresence>
+                {showHistory && (
+                    <div
+                        className="fixed inset-0 z-[2000] bg-slate-900/50 dark:bg-slate-950/75 backdrop-blur-sm"
+                        onClick={() => setShowHistory(false)}
                     >
-                        <div className="p-10 border-b border-white/10 bg-slate-950 sticky top-0 z-10">
-                            <div className="flex justify-between items-center">
+                        <motion.div
+                            initial={{ x: '100%', opacity: 0 }}
+                            animate={{ x: 0, opacity: 1 }}
+                            exit={{ x: '100%', opacity: 0 }}
+                            transition={{ type: 'spring', damping: 28, stiffness: 260 }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute right-0 top-0 h-full w-full max-w-xl bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-white/10 shadow-2xl flex flex-col"
+                        >
+                            <div className="px-6 py-5 border-b border-slate-200 dark:border-white/10 flex justify-between items-center shrink-0">
                                 <div>
-                                    <h3 className="italic font-black uppercase text-xl text-white tracking-tighter flex items-center gap-2">
-                                        <div className="w-2 h-2 bg-violet-500 rounded-full animate-pulse" />
-                                        Communication Hub
+                                    <h3 className="font-bold font-display text-lg text-slate-900 dark:text-white flex items-center gap-2">
+                                        <span className="w-2 h-2 bg-indigo-600 rounded-full" />
+                                        Notices & Announcements
                                     </h3>
-                                    <p className="text-[9px] font-black text-slate-500 uppercase tracking-[0.3em] mt-1">Notification History</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                        Company updates, shift notices, and holidays
+                                    </p>
                                 </div>
-                                <button onClick={() => setShowHistory(false)} className="w-10 h-10 rounded-2xl flex items-center justify-center bg-white/5 text-slate-400 hover:text-white hover:bg-rose-500/20 hover:text-rose-500 transition-all border border-white/5 shadow-inner">
-                                    <ChevronRight size={20} />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowHistory(false)}
+                                    aria-label="Close notifications"
+                                    className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                >
+                                    <X size={20} />
                                 </button>
                             </div>
-                        </div>
 
-                        <div className="flex-1 overflow-y-auto p-8 custom-scrollbar">
-                            {notifications.length === 0 ? (
-                                <div className="py-20 text-center opacity-30">
-                                    <Bell size={40} className="mx-auto mb-4 text-slate-700" />
-                                    <p className="text-[10px] font-black uppercase tracking-[0.2em]">No communications found.</p>
-                                </div>
-                            ) : (
-                                <div className="space-y-8">
-                                    {notifications.map(notice => {
-                                        const nDate = notice.scheduledDate ? new Date(notice.scheduledDate) : new Date(notice.createdAt);
-                                        return (
-                                            <div key={notice.id} className="relative pl-6 border-l border-slate-800 group/item">
-                                            <div className="absolute left-[-4px] top-0 w-1.5 h-full bg-slate-800/40 rounded-full overflow-hidden">
-                                                <div className={`w-full h-1/4 ${notice.type === 'HOLIDAY' ? 'bg-emerald-500' : 'bg-violet-600'} group-hover/item:h-full transition-all duration-700 ease-in-out`} />
-                                            </div>
-                                            <div className="mb-4 flex justify-between items-center">
-                                                <span className="text-[9px] font-black text-slate-500 uppercase tracking-[0.2em]">{nDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-                                                <div className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-widest ${notice.type === 'HOLIDAY' ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20' : 'bg-violet-500/10 text-violet-400 border border-violet-500/20'}`}>
-                                                    {notice.type}
+                            <div className="flex-1 overflow-y-auto p-6 custom-scrollbar">
+                                {notifications.length === 0 ? (
+                                    <div className="py-20 text-center">
+                                        <Bell size={36} className="mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+                                        <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                                            No announcements yet.
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-5">
+                                        {notifications.map((notice) => {
+                                            const nDate = notice.scheduledDate
+                                                ? new Date(notice.scheduledDate)
+                                                : new Date(notice.createdAt);
+                                            const lines = (notice.title || '').split('\n');
+                                            const hasMultiple = lines.length > 1;
+                                            return (
+                                                <div
+                                                    key={notice.id}
+                                                    className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-white/10"
+                                                >
+                                                    <div className="mb-2 flex justify-between items-center gap-2">
+                                                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                                                            {nDate.toLocaleDateString('en-GB', {
+                                                                day: '2-digit',
+                                                                month: 'short',
+                                                                year: 'numeric',
+                                                            })}
+                                                        </span>
+                                                        <span
+                                                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                                                notice.type === 'HOLIDAY'
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25'
+                                                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/25'
+                                                            }`}
+                                                        >
+                                                            {notice.type}
+                                                        </span>
+                                                    </div>
+                                                    {hasMultiple && (
+                                                        <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 mb-0.5">
+                                                            {lines[0]}
+                                                        </p>
+                                                    )}
+                                                    <h4 className="text-base font-bold font-display text-slate-900 dark:text-white mb-2">
+                                                        {hasMultiple ? lines.slice(1).join(' ') : lines[0]}
+                                                    </h4>
+                                                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                                                        {notice.message}
+                                                    </p>
                                                 </div>
-                                            </div>
-                                            {(() => {
-                                                const lines = notice.title.split('\n');
-                                                const hasMultiple = lines.length > 1;
-                                                return (
-                                                    <div className="space-y-1 mb-4">
-                                                        {hasMultiple && (
-                                                            <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] leading-none mb-1">
-                                                                {lines[0]}
-                                                            </p>
-                                                        )}
-                                                        <h4 className="text-[18px] font-black text-white uppercase italic tracking-tight group-hover/item:text-violet-400 transition-colors leading-[1.1]">
-                                                            {hasMultiple ? lines.slice(1).join(' ') : lines[0]}
-                                                        </h4>
-                                                    </div>
-                                                );
-                                            })()}
-                                            
-                                            <div className="bg-white/[0.03] border border-white/5 p-5 rounded-2xl group-hover/item:bg-white/[0.05] group-hover/item:border-white/10 transition-all shadow-inner">
-                                                <p className="text-[13px] font-medium text-slate-300 leading-relaxed whitespace-pre-wrap">
-                                                    {notice.message}
-                                                </p>
-                                                
-                                                {/* Auto-detect metrics for report-style notices */}
-                                                {notice.message.includes('%') && (
-                                                    <div className="mt-4 pt-4 border-t border-white/5">
-                                                        {notice.message.split('\n').filter(l => l.includes('%')).map((line, idx) => {
-                                                            const percent = parseInt(line.match(/\d+/)?.[0] || '0');
-                                                            const label = line.split(/\d+/)[0].trim() || 'METRIC';
-                                                            return (
-                                                                <div key={idx} className="space-y-2">
-                                                                    <div className="flex justify-between text-[9px] font-black uppercase tracking-widest">
-                                                                        <span className="text-slate-500">{label}</span>
-                                                                        <span className="text-white">{percent}%</span>
-                                                                    </div>
-                                                                    <div className="w-full bg-white/5 h-1.5 rounded-full overflow-hidden">
-                                                                        <div className="h-full bg-violet-600 transition-all duration-1000 shadow-[0_0_10px_rgba(139,92,246,0.3)]" style={{ width: `${percent}%` }} />
-                                                                    </div>
-                                                                </div>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </div>
-                    </motion.div>
-                </div>
-            )}
-        </AnimatePresence>
-    </>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+        </>
     );
 };
 

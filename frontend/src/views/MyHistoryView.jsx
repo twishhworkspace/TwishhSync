@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from '../api/axios';
-import { Calendar, Clock, RefreshCw, FileEdit, X, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Calendar, Clock, RefreshCw, FileEdit, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import Skeleton from '../components/Skeleton';
+import { Button, Card, StatCard, StatusBadge, Modal, EmptyState } from '../components/ui';
 
 function toISTYMD(value) {
     const d = value ? new Date(value) : new Date();
@@ -25,7 +26,6 @@ const MyHistoryView = () => {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
-    // Regularization Modal
     const [regModal, setRegModal] = useState(false);
     const [regDate, setRegDate] = useState(() => toISTYMD(new Date()));
     const [regIn, setRegIn] = useState('09:30');
@@ -65,13 +65,12 @@ const MyHistoryView = () => {
             total: logs.length,
             present,
             late,
-            totalHours: (totalMinutes / 60).toFixed(1)
+            totalHours: (totalMinutes / 60).toFixed(1),
         };
     }, [logs]);
 
     const openRegularizeForRow = (log) => {
-        const ymd = toISTYMD(log.checkIn);
-        setRegDate(ymd);
+        setRegDate(toISTYMD(log.checkIn));
         setRegIn('09:30');
         setRegOut('18:30');
         setRegReason('');
@@ -88,7 +87,7 @@ const MyHistoryView = () => {
                 attendanceDate: regDate,
                 requestedIn,
                 requestedOut,
-                reason: regReason
+                reason: regReason,
             });
             showToast('Regularization request submitted for admin approval.', 'success');
             setRegModal(false);
@@ -101,18 +100,19 @@ const MyHistoryView = () => {
     };
 
     return (
-        <div className="flex-1 flex flex-col gap-8 animate-in fade-in duration-500">
-            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4">
+        <div className="max-w-6xl mx-auto flex flex-col gap-6">
+            {/* Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h2 className="italic font-black text-2xl md:text-4xl mb-2 uppercase tracking-tighter text-white">
+                    <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900 dark:text-white tracking-tight">
                         My Attendance History
                     </h2>
-                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em]">
-                        Last {logs.length} Recorded Shifts (IST)
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        Showing your last {logs.length} recorded shifts (IST)
                     </p>
                 </div>
-                <div className="flex gap-3">
-                    <button
+                <div className="flex items-center gap-2.5">
+                    <Button
                         onClick={() => {
                             setRegDate(toISTYMD(new Date()));
                             setRegIn('09:30');
@@ -120,165 +120,252 @@ const MyHistoryView = () => {
                             setRegReason('');
                             setRegModal(true);
                         }}
-                        className="btn-primary w-auto px-6 h-12 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest"
                     >
-                        <FileEdit size={14} /> Regularize Punch
-                    </button>
-                    <button
-                        onClick={fetchHistory}
-                        className="p-3 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-slate-300"
-                        title="Refresh"
-                    >
-                        <RefreshCw size={16} className={refreshing ? 'animate-spin text-violet-500' : ''} />
-                    </button>
+                        <FileEdit size={15} /> Regularize Punch
+                    </Button>
+                    <Button variant="secondary" onClick={fetchHistory} title="Refresh">
+                        <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+                    </Button>
                 </div>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="glass-panel p-5">
-                    <p className="text-[9px] font-black uppercase text-slate-500 tracking-widest mb-2 flex items-center gap-2">
-                        <Calendar size={13} className="text-violet-400" /> Logs Loaded
-                    </p>
-                    <p className="text-2xl font-black italic text-white">{loading ? <Skeleton width={40} height={24} /> : summary.total}</p>
-                </div>
-                <div className="glass-panel p-5">
-                    <p className="text-[9px] font-black uppercase text-slate-500 tracking-widest mb-2 flex items-center gap-2">
-                        <CheckCircle2 size={13} className="text-emerald-400" /> Present Shifts
-                    </p>
-                    <p className="text-2xl font-black italic text-emerald-400">{loading ? <Skeleton width={40} height={24} /> : summary.present}</p>
-                </div>
-                <div className="glass-panel p-5">
-                    <p className="text-[9px] font-black uppercase text-slate-500 tracking-widest mb-2 flex items-center gap-2">
-                        <AlertTriangle size={13} className="text-amber-400" /> Late Check-Ins
-                    </p>
-                    <p className="text-2xl font-black italic text-amber-400">{loading ? <Skeleton width={40} height={24} /> : summary.late}</p>
-                </div>
-                <div className="glass-panel p-5">
-                    <p className="text-[9px] font-black uppercase text-slate-500 tracking-widest mb-2 flex items-center gap-2">
-                        <Clock size={13} className="text-violet-400" /> Total Hours
-                    </p>
-                    <p className="text-2xl font-black italic text-white">{loading ? <Skeleton width={50} height={24} /> : `${summary.totalHours}h`}</p>
-                </div>
+            {/* KPI Summary */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard
+                    label="Shifts Loaded"
+                    value={loading ? '--' : summary.total}
+                    icon={Calendar}
+                    tone="brand"
+                />
+                <StatCard
+                    label="Present Shifts"
+                    value={loading ? '--' : summary.present}
+                    icon={CheckCircle2}
+                    tone="success"
+                />
+                <StatCard
+                    label="Late Check-Ins"
+                    value={loading ? '--' : summary.late}
+                    icon={AlertTriangle}
+                    tone="warning"
+                />
+                <StatCard
+                    label="Total Hours"
+                    value={loading ? '--' : `${summary.totalHours}h`}
+                    icon={Clock}
+                    tone="brand"
+                />
             </div>
 
-            <div className="glass-panel flex-1 overflow-hidden">
-                <div className="table-scroll-shield">
-                    <table className="w-full">
-                        <thead>
-                            <tr>
-                                <th>Date (IST)</th>
-                                <th>Check-In</th>
-                                <th>Check-Out</th>
-                                <th>Work Hrs</th>
-                                <th>Notes</th>
-                                <th>Status</th>
-                                <th className="text-right pr-6">Correction</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {loading ? (
-                                Array(6).fill(0).map((_, i) => (
-                                    <tr key={i}>
-                                        <td><Skeleton width={80} height={12} /></td>
-                                        <td><Skeleton width={60} height={12} /></td>
-                                        <td><Skeleton width={60} height={12} /></td>
-                                        <td><Skeleton width={45} height={12} /></td>
-                                        <td><Skeleton width={120} height={12} /></td>
-                                        <td><Skeleton width={60} height={18} /></td>
-                                        <td className="text-right pr-6"><Skeleton width={60} height={18} className="ml-auto" /></td>
+            {/* Desktop Table + Mobile Card List */}
+            <Card padded={false} className="overflow-hidden">
+                {loading ? (
+                    <div className="p-6 space-y-3">
+                        {Array(5)
+                            .fill(0)
+                            .map((_, i) => (
+                                <Skeleton key={i} height={44} />
+                            ))}
+                    </div>
+                ) : logs.length === 0 ? (
+                    <EmptyState
+                        icon={Clock}
+                        title="No attendance logs yet"
+                        description="Check in from the terminal to start tracking your daily shifts."
+                    />
+                ) : (
+                    <>
+                        {/* Desktop Table */}
+                        <div className="hidden md:block overflow-x-auto">
+                            <table className="w-full text-left border-collapse">
+                                <thead>
+                                    <tr className="border-b border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                        <th className="py-3.5 px-5">Date (IST)</th>
+                                        <th className="py-3.5 px-4">Check-In</th>
+                                        <th className="py-3.5 px-4">Check-Out</th>
+                                        <th className="py-3.5 px-4">Work Hrs</th>
+                                        <th className="py-3.5 px-4">Notes</th>
+                                        <th className="py-3.5 px-4">Status</th>
+                                        <th className="py-3.5 px-5 text-right">Correction</th>
                                     </tr>
-                                ))
-                            ) : logs.length === 0 ? (
-                                <tr>
-                                    <td colSpan={7} className="text-center py-12 text-[10px] font-black uppercase text-slate-500">
-                                        No attendance logs recorded yet.
-                                    </td>
-                                </tr>
-                            ) : (
-                                logs.map((l) => {
-                                    const hrs = l.checkIn && l.checkOut && !l.isAutoCheckout
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06] text-sm">
+                                    {logs.map((l) => {
+                                        const hrs =
+                                            l.checkIn && l.checkOut && !l.isAutoCheckout
+                                                ? ((new Date(l.checkOut) - new Date(l.checkIn)) / 3600000).toFixed(2)
+                                                : '--';
+                                        const tone =
+                                            l.status === 'PRESENT'
+                                                ? 'success'
+                                                : l.status === 'LATE'
+                                                ? 'warning'
+                                                : 'neutral';
+                                        return (
+                                            <tr
+                                                key={l.id}
+                                                className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02] transition-colors"
+                                            >
+                                                <td className="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">
+                                                    {formatISTDate(l.checkIn)}
+                                                </td>
+                                                <td className="py-3.5 px-4 font-mono text-xs text-slate-700 dark:text-slate-200">
+                                                    {formatISTTime(l.checkIn)}
+                                                </td>
+                                                <td className="py-3.5 px-4 font-mono text-xs text-slate-700 dark:text-slate-200">
+                                                    {l.isAutoCheckout ? (
+                                                        <StatusBadge tone="warning">Auto-Out</StatusBadge>
+                                                    ) : (
+                                                        formatISTTime(l.checkOut)
+                                                    )}
+                                                </td>
+                                                <td className="py-3.5 px-4 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                                                    {hrs !== '--' ? `${hrs}h` : '--'}
+                                                </td>
+                                                <td className="py-3.5 px-4 text-xs text-slate-500 dark:text-slate-400 max-w-[220px] truncate">
+                                                    {l.notes || '--'}
+                                                </td>
+                                                <td className="py-3.5 px-4">
+                                                    <StatusBadge tone={tone}>{l.status}</StatusBadge>
+                                                </td>
+                                                <td className="py-3.5 px-5 text-right">
+                                                    <Button
+                                                        size="sm"
+                                                        variant="secondary"
+                                                        onClick={() => openRegularizeForRow(l)}
+                                                    >
+                                                        Fix Punch
+                                                    </Button>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Mobile Card List */}
+                        <div className="md:hidden divide-y divide-slate-100 dark:divide-white/[0.08]">
+                            {logs.map((l) => {
+                                const hrs =
+                                    l.checkIn && l.checkOut && !l.isAutoCheckout
                                         ? ((new Date(l.checkOut) - new Date(l.checkIn)) / 3600000).toFixed(2)
                                         : '--';
-                                    return (
-                                        <tr key={l.id}>
-                                            <td className="font-bold text-white text-xs">{formatISTDate(l.checkIn)}</td>
-                                            <td className="font-mono text-xs text-slate-200">{formatISTTime(l.checkIn)}</td>
-                                            <td className="font-mono text-xs text-slate-200">
-                                                {l.isAutoCheckout ? (
-                                                    <span className="text-amber-400 text-[10px] font-black uppercase">Auto-Out</span>
-                                                ) : (
-                                                    formatISTTime(l.checkOut)
-                                                )}
-                                            </td>
-                                            <td className="font-black italic text-violet-400 text-xs">{hrs !== '--' ? `${hrs}h` : '--'}</td>
-                                            <td className="text-[11px] text-slate-400 italic max-w-[200px] truncate">{l.notes || '--'}</td>
-                                            <td>
-                                                <span className={`status-pill ${
-                                                    l.status === 'PRESENT' ? 'text-emerald-400 border-emerald-500/20' :
-                                                    l.status === 'LATE' ? 'text-amber-400 border-amber-500/20' :
-                                                    'text-slate-300 border-white/10'
-                                                }`}>
-                                                    {l.status}
+                                const tone =
+                                    l.status === 'PRESENT' ? 'success' : l.status === 'LATE' ? 'warning' : 'neutral';
+                                return (
+                                    <div key={l.id} className="p-4 space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-sm font-bold text-slate-900 dark:text-white">
+                                                {formatISTDate(l.checkIn)}
+                                            </span>
+                                            <StatusBadge tone={tone}>{l.status}</StatusBadge>
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5">
+                                            <div>
+                                                <span className="text-slate-400 block">In</span>
+                                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                                    {formatISTTime(l.checkIn)}
                                                 </span>
-                                            </td>
-                                            <td className="text-right pr-6">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => openRegularizeForRow(l)}
-                                                    className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-violet-600/20 text-[9px] font-black uppercase tracking-widest text-violet-300 border border-white/10"
-                                                >
-                                                    Fix Punch
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    );
-                                })
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+                                            </div>
+                                            <div>
+                                                <span className="text-slate-400 block">Out</span>
+                                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                                    {l.isAutoCheckout ? 'Auto' : formatISTTime(l.checkOut)}
+                                                </span>
+                                            </div>
+                                            <div>
+                                                <span className="text-slate-400 block">Hours</span>
+                                                <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                                                    {hrs !== '--' ? `${hrs}h` : '--'}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        {l.notes && (
+                                            <p className="text-xs text-slate-500 dark:text-slate-400">{l.notes}</p>
+                                        )}
+                                        <div className="flex justify-end">
+                                            <Button
+                                                size="sm"
+                                                variant="secondary"
+                                                onClick={() => openRegularizeForRow(l)}
+                                            >
+                                                Fix Punch
+                                            </Button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </>
+                )}
+            </Card>
 
-            {regModal && (
-                <div className="modal-overlay z-[2000]">
-                    <div className="modal-content w-[450px]">
-                        <button className="close-btn" onClick={() => setRegModal(false)}><X size={18} /></button>
-                        <h3 className="italic font-black uppercase mb-6 text-white">Request Punch Regularization</h3>
-                        <form onSubmit={handleRegularizeSubmit} className="space-y-5">
-                            <div>
-                                <label className="label-proto">Shift Date (IST)</label>
-                                <input type="date" value={regDate} onChange={(e) => setRegDate(e.target.value)} required className="proto-input" />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="label-proto">Correct Check-In</label>
-                                    <input type="time" value={regIn} onChange={(e) => setRegIn(e.target.value)} required className="proto-input" />
-                                </div>
-                                <div>
-                                    <label className="label-proto">Correct Check-Out</label>
-                                    <input type="time" value={regOut} onChange={(e) => setRegOut(e.target.value)} className="proto-input" />
-                                </div>
-                            </div>
-                            <div>
-                                <label className="label-proto">Reason</label>
-                                <textarea
-                                    required
-                                    value={regReason}
-                                    onChange={(e) => setRegReason(e.target.value)}
-                                    placeholder="e.g. Missed punch out during field client call"
-                                    className="proto-input min-h-[100px]"
-                                />
-                            </div>
-                            <button type="submit" disabled={submitting} className="btn-primary h-12">
-                                {submitting ? <Loader2 className="animate-spin mx-auto size-4" /> : 'SUBMIT REGULARIZATION'}
-                            </button>
-                        </form>
+            {/* Regularization Modal */}
+            <Modal
+                open={regModal}
+                onClose={() => setRegModal(false)}
+                title="Request Punch Regularization"
+                subtitle="Propose corrected shift times for manager review"
+                size="sm"
+            >
+                <form onSubmit={handleRegularizeSubmit} className="space-y-4">
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Shift Date (IST)
+                        </label>
+                        <input
+                            type="date"
+                            value={regDate}
+                            onChange={(e) => setRegDate(e.target.value)}
+                            required
+                            className="proto-input"
+                        />
                     </div>
-                </div>
-            )}
+                    <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Correct Check-In
+                            </label>
+                            <input
+                                type="time"
+                                value={regIn}
+                                onChange={(e) => setRegIn(e.target.value)}
+                                required
+                                className="proto-input"
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Correct Check-Out
+                            </label>
+                            <input
+                                type="time"
+                                value={regOut}
+                                onChange={(e) => setRegOut(e.target.value)}
+                                className="proto-input"
+                            />
+                        </div>
+                    </div>
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Reason
+                        </label>
+                        <textarea
+                            required
+                            value={regReason}
+                            onChange={(e) => setRegReason(e.target.value)}
+                            placeholder="e.g. Missed check-out during field client call"
+                            className="proto-input min-h-[100px] resize-none"
+                        />
+                    </div>
+                    <Button type="submit" loading={submitting} className="w-full" size="lg">
+                        Submit Regularization
+                    </Button>
+                </form>
+            </Modal>
         </div>
     );
 };
 
 export default MyHistoryView;
-

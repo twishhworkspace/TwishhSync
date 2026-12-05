@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import axios from '../api/axios';
-import { History, MoreVertical, Edit2, Trash2, X, Loader2 } from 'lucide-react';
+import { RefreshCw, MoreVertical, Edit2, Trash2, Plus, Briefcase } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
-
 import { useAuth } from '../context/AuthContext';
+import Skeleton from '../components/Skeleton';
+import { Button, Card, StatusBadge, Modal, ConfirmDialog, EmptyState } from '../components/ui';
 
 const DepartmentsView = () => {
     const { user } = useAuth();
@@ -17,152 +18,247 @@ const DepartmentsView = () => {
     const [confirmDelete, setConfirmDelete] = useState(null);
     const { showToast } = useToast();
 
-    const fetchD = useCallback(async () => { 
+    const fetchD = useCallback(async () => {
         if (!isAdmin) return;
         setRefreshing(true);
-        try { 
-            const r = await axios.get('admin/sectors'); 
-            setDepts(r.data); 
+        try {
+            const r = await axios.get('admin/sectors');
+            setDepts(Array.isArray(r.data) ? r.data : []);
         } catch (err) {
-            console.error('Department telemetry failure:', err);
-            showToast("Unable to load departments.", "error");
-        } finally { setLoading(false); setRefreshing(false); } 
+            console.error('Department fetch failure:', err);
+            showToast('Unable to load departments.', 'error');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
     }, [isAdmin, showToast]);
 
-    useEffect(() => { 
-        fetchD(); 
+    useEffect(() => {
+        fetchD();
     }, [fetchD]);
 
     const handleDelete = async (id) => {
         try {
             await axios.delete(`admin/sectors/${id}`);
-            showToast("Department successfully deleted.", "success");
+            showToast('Department deleted.', 'success');
             setConfirmDelete(null);
             fetchD();
-        } catch(e) { 
-            showToast(e.response?.data?.error || "Unable to delete department.", "error");
+        } catch (e) {
+            showToast(e.response?.data?.error || 'Unable to delete department.', 'error');
         }
     };
 
-    if (loading) return <div className="p-20 opacity-40 text-center"><Loader2 className="animate-spin mx-auto" /></div>;
-
     return (
-        <div className="glass-panel flex-1 animate-in fade-in duration-500">
-            <div className="flex justify-between items-center mb-10">
+        <div className="max-w-6xl mx-auto flex flex-col gap-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h3 className="italic font-black uppercase tracking-tight text-xl">Departments</h3>
-                    <p className="text-[9px] font-black uppercase text-slate-700 tracking-[0.3em]">Manage company teams and departments</p>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900 dark:text-white tracking-tight">
+                        Departments
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        Organize employees into departments and functional teams
+                    </p>
                 </div>
-                <div className="flex gap-4 items-center">
-                    <button className="nav-item opacity-40 hover:opacity-100 transition-opacity p-2" onClick={fetchD}>
-                        <History size={16} className={refreshing ? 'animate-spin text-violet-500' : ''} />
-                    </button>
-                    <button onClick={() => setShowModal(true)} className="btn-primary w-fit px-8 h-12 text-[10px]">ADD DEPARTMENT</button>
+                <div className="flex items-center gap-2.5">
+                    <Button variant="secondary" onClick={fetchD} title="Refresh">
+                        <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+                    </Button>
+                    <Button onClick={() => setShowModal(true)}>
+                        <Plus size={15} /> Add Department
+                    </Button>
                 </div>
             </div>
-            <div className="table-scroll-shield">
-                <table className="relative">
-                    <thead><tr><th>Department Name</th><th>Department ID</th><th>Employees</th><th className="text-right pr-6">Actions</th></tr></thead>
-                    <tbody>
-                        {Array.isArray(depts) && depts.map(d=>(
-                            <tr key={d.id} className="group/row">
-                                <td className="font-bold uppercase italic text-white">{d.name}</td>
-                                <td className="font-mono text-[10px] text-slate-600">{d.id}</td>
-                                <td><span className="badge border-white/5 text-[10px] text-violet-500 font-bold">{d.employeeCount || 0} Employees</span></td>
-                                <td className="text-right pr-6 relative">
-                                    <button 
-                                        onClick={() => setActiveMenu(activeMenu === d.id ? null : d.id)}
-                                        className={`action-dots-btn transition-transform ${activeMenu === d.id ? 'rotate-90 text-violet-500 scale-125' : ''}`}
-                                    >
-                                        <MoreVertical size={16} />
-                                    </button>
-                                    
-                                    {activeMenu === d.id && (
-                                        <>
-                                            <div className="fixed inset-0 z-40" onClick={() => setActiveMenu(null)}></div>
-                                            <div className="absolute right-6 top-10 w-48 bg-[#0a0a0a] border border-white/10 rounded-2xl shadow-2xl z-50 py-3 animate-in zoom-in-95 duration-200">
-                                                <button onClick={() => { setEditSector(d); setActiveMenu(null); }} className="w-full text-left px-6 py-3 text-[11px] font-black text-white hover:bg-white/5 flex items-center gap-3 transition-colors">
-                                                    <Edit2 size={14} className="text-violet-500" /> EDIT DEPARTMENT
-                                                </button>
-                                                <div className="h-[1px] bg-white/5 mx-3 my-1"></div>
-                                                <button onClick={() => { setConfirmDelete(d); setActiveMenu(null); }} className="w-full text-left px-6 py-3 text-[11px] font-black text-rose-500 hover:bg-rose-500/10 flex items-center gap-3 transition-colors">
-                                                    <Trash2 size={14} /> DELETE DEPARTMENT
-                                                </button>
-                                            </div>
-                                        </>
-                                    )}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
-            {showModal && (
-                <div className="modal-overlay">
-                    <div className="modal-content">
-                        <button className="close-btn" onClick={() => setShowModal(false)}><X size={18} /></button>
-                        <h3 className="italic font-black uppercase mb-6">Add Department</h3>
-                        <form onSubmit={async (e)=>{ 
-                            e.preventDefault(); 
-                            try {
-                                await axios.post('admin/sectors', { name: e.target.c.value }); 
-                                showToast("Department added.", "success");
-                                setShowModal(false); 
-                                fetchD(); 
-                            } catch(err) { 
-                                showToast(err.response?.data?.error || "Unable to add department.", "error");
-                            }
-                        }}>
-                            <label className="label-proto">Department Name</label>
-                            <input name="c" placeholder="E.g. Operations" required autoComplete="off" />
-                            <button className="btn-primary mt-6">SAVE DEPARTMENT</button>
-                        </form>
-                    </div>
-                </div>
-            )}
 
-            {editSector && (
-                <div className="modal-overlay">
-                    <div className="modal-content">
-                        <button className="close-btn" onClick={() => setEditSector(null)}><X size={18} /></button>
-                        <h3 className="italic font-black uppercase mb-6">Update Department Name</h3>
-                        <form onSubmit={async (e)=>{ 
-                            e.preventDefault(); 
+            <Card padded={false} className="overflow-visible">
+                {loading ? (
+                    <div className="p-6 space-y-3">
+                        {Array(5)
+                            .fill(0)
+                            .map((_, i) => (
+                                <Skeleton key={i} height={46} />
+                            ))}
+                    </div>
+                ) : depts.length === 0 ? (
+                    <EmptyState
+                        icon={Briefcase}
+                        title="No departments yet"
+                        description="Create departments to group employees and simplify reporting."
+                        actionLabel="Add Department"
+                        onAction={() => setShowModal(true)}
+                    />
+                ) : (
+                    <>
+                        <div className="hidden sm:block overflow-x-auto">
+                            <table className="w-full text-left border-collapse">
+                                <thead>
+                                    <tr className="border-b border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                        <th className="py-3.5 px-5">Department Name</th>
+                                        <th className="py-3.5 px-4">ID</th>
+                                        <th className="py-3.5 px-4">Team Size</th>
+                                        <th className="py-3.5 px-5 text-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06] text-sm">
+                                    {depts.map((d) => (
+                                        <tr
+                                            key={d.id}
+                                            className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02] transition-colors"
+                                        >
+                                            <td className="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">
+                                                {d.name}
+                                            </td>
+                                            <td className="py-3.5 px-4 font-mono text-xs text-slate-500 dark:text-slate-400">
+                                                {d.id.slice(-8).toUpperCase()}
+                                            </td>
+                                            <td className="py-3.5 px-4">
+                                                <StatusBadge tone="brand">{d.employeeCount || 0} Employees</StatusBadge>
+                                            </td>
+                                            <td className="py-3.5 px-5 text-right relative">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setActiveMenu(activeMenu === d.id ? null : d.id)}
+                                                    className="p-2 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                                >
+                                                    <MoreVertical size={16} />
+                                                </button>
+
+                                                {activeMenu === d.id && (
+                                                    <>
+                                                        <div
+                                                            className="fixed inset-0 z-40"
+                                                            onClick={() => setActiveMenu(null)}
+                                                        />
+                                                        <div className="absolute right-5 top-11 w-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl shadow-xl z-50 py-1.5 text-left">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setEditSector(d);
+                                                                    setActiveMenu(null);
+                                                                }}
+                                                                className="w-full px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center gap-2 cursor-pointer"
+                                                            >
+                                                                <Edit2 size={14} className="text-indigo-500" /> Edit
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setConfirmDelete(d);
+                                                                    setActiveMenu(null);
+                                                                }}
+                                                                className="w-full px-3.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center gap-2 cursor-pointer"
+                                                            >
+                                                                <Trash2 size={14} /> Delete
+                                                            </button>
+                                                        </div>
+                                                    </>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Mobile Card List */}
+                        <div className="sm:hidden divide-y divide-slate-100 dark:divide-white/[0.08]">
+                            {depts.map((d) => (
+                                <div key={d.id} className="p-4 flex items-center justify-between gap-3">
+                                    <div>
+                                        <p className="text-sm font-bold text-slate-900 dark:text-white">{d.name}</p>
+                                        <p className="text-xs text-slate-500 mt-0.5">{d.employeeCount || 0} employees</p>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Button size="sm" variant="secondary" onClick={() => setEditSector(d)}>
+                                            Edit
+                                        </Button>
+                                        <Button size="sm" variant="danger-soft" onClick={() => setConfirmDelete(d)}>
+                                            Delete
+                                        </Button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </>
+                )}
+            </Card>
+
+            {/* Add Modal */}
+            <Modal open={showModal} onClose={() => setShowModal(false)} title="Add Department" size="sm">
+                <form
+                    onSubmit={async (e) => {
+                        e.preventDefault();
+                        try {
+                            await axios.post('admin/sectors', { name: e.target.c.value });
+                            showToast('Department added.', 'success');
+                            setShowModal(false);
+                            fetchD();
+                        } catch (err) {
+                            showToast(err.response?.data?.error || 'Unable to add department.', 'error');
+                        }
+                    }}
+                    className="space-y-4"
+                >
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Department Name
+                        </label>
+                        <input name="c" placeholder="e.g. Operations" required autoComplete="off" className="proto-input" />
+                    </div>
+                    <Button type="submit" className="w-full" size="lg">
+                        Save Department
+                    </Button>
+                </form>
+            </Modal>
+
+            {/* Edit Modal */}
+            <Modal
+                open={Boolean(editSector)}
+                onClose={() => setEditSector(null)}
+                title="Update Department Name"
+                size="sm"
+            >
+                {editSector && (
+                    <form
+                        onSubmit={async (e) => {
+                            e.preventDefault();
                             try {
-                                await axios.put(`admin/sectors/${editSector.id}`, { name: e.target.c.value }); 
-                                showToast("Department name updated.", "success");
-                                setEditSector(null); 
-                                fetchD(); 
-                            } catch(err) { 
-                                showToast(err.response?.data?.error || "Unable to update department.", "error");
+                                await axios.put(`admin/sectors/${editSector.id}`, { name: e.target.c.value });
+                                showToast('Department updated.', 'success');
+                                setEditSector(null);
+                                fetchD();
+                            } catch (err) {
+                                showToast(err.response?.data?.error || 'Unable to update department.', 'error');
                             }
-                        }}>
-                            <label className="label-proto">Department Name</label>
-                            <input name="c" defaultValue={editSector.name} required autoComplete="off" />
-                            <button className="btn-primary mt-6">UPDATE DEPARTMENT</button>
-                        </form>
-                    </div>
-                </div>
-            )}
-            
-            {confirmDelete && (
-                <div className="modal-overlay">
-                    <div className="modal-content text-center py-10">
-                        <div className="w-16 h-16 bg-rose-500/10 rounded-full flex items-center justify-center text-rose-500 mx-auto mb-6">
-                            <Trash2 size={32} />
+                        }}
+                        className="space-y-4"
+                    >
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Department Name
+                            </label>
+                            <input
+                                name="c"
+                                defaultValue={editSector.name}
+                                required
+                                autoComplete="off"
+                                className="proto-input"
+                            />
                         </div>
-                        <h3 className="italic font-black text-xl uppercase mb-2">Delete Department?</h3>
-                        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-8 leading-relaxed">
-                            You are about to delete <span className="text-white italic">{confirmDelete.name}</span>.<br/>
-                            All employees will be removed from this department.
-                        </p>
-                        <div className="flex gap-4">
-                            <button onClick={() => setConfirmDelete(null)} className="flex-1 px-8 py-4 bg-white/5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-white/10 transition-all">Cancel</button>
-                            <button onClick={() => handleDelete(confirmDelete.id)} className="flex-1 px-8 py-4 bg-rose-600 rounded-xl text-[10px] font-black uppercase tracking-widest text-white hover:bg-rose-500 transition-all shadow-lg shadow-rose-900/20">Delete</button>
-                        </div>
-                    </div>
-                </div>
-            )}
+                        <Button type="submit" className="w-full" size="lg">
+                            Save Changes
+                        </Button>
+                    </form>
+                )}
+            </Modal>
+
+            <ConfirmDialog
+                open={Boolean(confirmDelete)}
+                onClose={() => setConfirmDelete(null)}
+                onConfirm={() => handleDelete(confirmDelete.id)}
+                title="Delete Department?"
+                message={`Delete ${confirmDelete?.name}? Employees in this department will become unassigned.`}
+                confirmLabel="Delete"
+            />
         </div>
     );
 };

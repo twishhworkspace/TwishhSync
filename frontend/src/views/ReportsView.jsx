@@ -2,33 +2,21 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import axios from '../api/axios';
-import { 
-    History, 
-    FileSpreadsheet, 
-    FileText,
-    Plus,
-    X,
-    Loader2
-} from 'lucide-react';
-
-// API Services
+import { RefreshCw, FileSpreadsheet, FileText, Plus, Calendar } from 'lucide-react';
 import { adminService } from '../api/services/adminService';
-
-// Components
 import StatsCards from '../components/reports/StatsCards';
 import AttendanceTable from '../components/reports/AttendanceTable';
 import HolidayRegistryModal from '../components/reports/HolidayRegistryModal';
 import EmployeeSelector from '../components/reports/EmployeeSelector';
 import ModernSelect from '../components/ModernSelect';
-
-// Utils
 import { exportToExcel, exportToPDF } from '../utils/reportExport';
+import { Button, Card, Modal } from '../components/ui';
 
 const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDates, setCustomDates, globalSearch }) => {
     const { user } = useAuth();
     const { showToast } = useToast();
     const isAdmin = user?.role === 'ADMIN' || user?.role === 'COMPANY_ADMIN' || user?.role === 'SUPER_ADMIN';
-    
+
     const [logs, setLogs] = useState([]);
     const [employees, setEmployees] = useState([]);
     const [offices, setOffices] = useState([]);
@@ -47,12 +35,22 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
     const [showHolidayModal, setShowHolidayModal] = useState(false);
     const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-    const [editModal, setEditModal] = useState(null); // { mode: 'create' | 'edit', id?, userId?, date, checkInTime, checkOutTime, status, notes }
+    const [editModal, setEditModal] = useState(null);
     const [savingLog, setSavingLog] = useState(false);
 
     const months = [
-        "January", "February", "March", "April", "May", "June", 
-        "July", "August", "September", "October", "November", "December"
+        'January',
+        'February',
+        'March',
+        'April',
+        'May',
+        'June',
+        'July',
+        'August',
+        'September',
+        'October',
+        'November',
+        'December',
     ];
 
     const years = useMemo(() => {
@@ -64,29 +62,29 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
 
     const getDist = (lat1, lon1, lat2, lon2) => {
         const R = 6371e3;
-        const φ1 = lat1 * Math.PI/180;
-        const φ2 = lat2 * Math.PI/180;
-        const Δφ = (lat2-lat1) * Math.PI/180;
-        const Δλ = (lon2-lon1) * Math.PI/180;
-        const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ/2) * Math.sin(Δλ/2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        const p1 = (lat1 * Math.PI) / 180;
+        const p2 = (lat2 * Math.PI) / 180;
+        const dp = ((lat2 - lat1) * Math.PI) / 180;
+        const dl = ((lon2 - lon1) * Math.PI) / 180;
+        const a = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         return R * c;
     };
 
     const resolveLoc = (l, offList) => {
-        if (!l.checkInLocation || !offList.length) return l.checkInIp || 'OFFICE';
+        if (!l.checkInLocation || !offList.length) return l.checkInIp || 'Office';
         const [lat, lng] = l.checkInLocation.split(',').map(Number);
         for (const o of offList) {
             const [oLat, oLng] = o.location.split(',').map(Number);
             if (getDist(lat, lng, oLat, oLng) <= (o.radius || 100)) return o.name;
         }
-        return 'FIELD / OUTSIDE';
+        return 'Field / Outside';
     };
 
-    const fetchL = useCallback(async () => { 
+    const fetchL = useCallback(async () => {
         if (!isAdmin) return;
         setRefreshing(true);
-        try { 
+        try {
             const params = { range };
             if (range === 'custom' && customDates.start && customDates.end) {
                 params.start = customDates.start;
@@ -99,19 +97,19 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
                 params.end = `${selectedYear}-${pad(selectedMonth + 1)}-${pad(lastDay)}`;
             }
             if (selectedUser) params.userId = selectedUser;
-            
+
             const data = await adminService.getLogs(params);
-            setLogs(data); 
+            setLogs(Array.isArray(data) ? data : []);
 
             const noticesData = await adminService.getNotices();
-            setNotices(noticesData.filter(n => n.type === 'HOLIDAY' && n.scheduledDate));
+            setNotices((noticesData || []).filter((n) => n.type === 'HOLIDAY' && n.scheduledDate));
         } catch (err) {
             console.error('Reporting Fetch Failure:', err);
-            showToast("Unable to load attendance data", "error");
-        } finally { 
-            setLoading(false); 
-            setRefreshing(false); 
-        } 
+            showToast('Unable to load attendance logs.', 'error');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
     }, [range, customDates, selectedUser, isAdmin, showToast, selectedMonth, selectedYear]);
 
     useEffect(() => {
@@ -120,37 +118,36 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
             try {
                 const [empData, officeData] = await Promise.all([
                     adminService.getEmployees(),
-                    adminService.getOffices()
+                    adminService.getOffices(),
                 ]);
-                setEmployees(empData);
-                setOffices(officeData);
-            } catch (err) { 
-                console.error('Reporting Metadata Failure:', err); 
-                showToast(err.response?.data?.error || "Unable to load employees or offices", "warning");
+                setEmployees(Array.isArray(empData) ? empData : []);
+                setOffices(Array.isArray(officeData) ? officeData : []);
+            } catch (err) {
+                console.error('Reporting Metadata Failure:', err);
+                showToast(err.response?.data?.error || 'Unable to load employees or offices.', 'warning');
             }
         };
         fetchMetadata();
     }, [isAdmin, showToast]);
 
-    useEffect(() => { 
-        if (isAdmin) fetchL(); 
+    useEffect(() => {
+        if (isAdmin) fetchL();
     }, [fetchL, isAdmin]);
 
     useEffect(() => {
         if (mode === 'absent') {
-            setSelectedUser("");
-            setRange("today");
+            setSelectedUser('');
+            setRange('today');
         }
     }, [mode, setSelectedUser, setRange]);
 
     const stats = useMemo(() => {
         if (!logs.length) return null;
-        
-        // Calculate unique days and unique user-attendance pairs
+
         const uniqueDaysSet = new Set();
-        const userDayPresence = new Set(); // "userId-dateString"
-        
-        logs.forEach(l => {
+        const userDayPresence = new Set();
+
+        logs.forEach((l) => {
             const dateStr = new Date(l.date || l.checkIn).toDateString();
             uniqueDaysSet.add(dateStr);
             if (l.status === 'PRESENT' || l.status === 'LATE') {
@@ -158,11 +155,11 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
             }
         });
 
-        const totalPotentialUserDays = selectedUser ? uniqueDaysSet.size : (employees.length * uniqueDaysSet.size);
+        const totalPotentialUserDays = selectedUser ? uniqueDaysSet.size : employees.length * uniqueDaysSet.size;
         const actualPresentUserDays = userDayPresence.size;
-        
-        const punctuality = totalPotentialUserDays > 0 ? Math.round((actualPresentUserDays / totalPotentialUserDays) * 100) : 0;
-        
+        const punctuality =
+            totalPotentialUserDays > 0 ? Math.round((actualPresentUserDays / totalPotentialUserDays) * 100) : 0;
+
         const totalHours = logs.reduce((acc, l) => {
             if (l.checkIn && l.checkOut) {
                 return acc + (new Date(l.checkOut) - new Date(l.checkIn)) / 3600000;
@@ -170,54 +167,70 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
             return acc;
         }, 0);
 
-        const checkInTimes = logs.filter(l => l.checkIn).map(l => new Date(l.checkIn).getHours() * 60 + new Date(l.checkIn).getMinutes());
-        const avgCheckIn = checkInTimes.length ? Math.round(checkInTimes.reduce((a,b)=>a+b, 0) / checkInTimes.length) : 0;
-        const avgCheckInStr = `${Math.floor(avgCheckIn/60)}:${(avgCheckIn%60).toString().padStart(2, '0')}`;
+        const checkInTimes = logs
+            .filter((l) => l.checkIn)
+            .map((l) => new Date(l.checkIn).getHours() * 60 + new Date(l.checkIn).getMinutes());
+        const avgCheckIn = checkInTimes.length
+            ? Math.round(checkInTimes.reduce((a, b) => a + b, 0) / checkInTimes.length)
+            : 0;
+        const avgCheckInStr = `${Math.floor(avgCheckIn / 60)}:${(avgCheckIn % 60).toString().padStart(2, '0')}`;
 
-        return { 
-            punctuality, 
-            totalDays: uniqueDaysSet.size, 
-            totalHours: totalHours.toFixed(1), 
-            avgCheckIn: avgCheckInStr 
+        return {
+            punctuality,
+            totalDays: uniqueDaysSet.size,
+            totalHours: totalHours.toFixed(1),
+            avgCheckIn: avgCheckInStr,
         };
     }, [logs, selectedUser, employees]);
 
     const filtered = useMemo(() => {
         let base = logs;
-        
+
         if (mode === 'absent') {
             const today = new Date().toDateString();
-            const missing = employees.filter(emp => {
-                const hasLog = logs.some(l => l.userId === emp.id && new Date(l.date || l.checkIn).toDateString() === today);
+            const missing = employees.filter((emp) => {
+                const hasLog = logs.some(
+                    (l) => l.userId === emp.id && new Date(l.date || l.checkIn).toDateString() === today
+                );
                 return !hasLog && emp.role !== 'ADMIN' && emp.isActive !== false;
             });
 
-            return missing.map(emp => ({
+            return missing.map((emp) => ({
                 date: new Date(),
                 checkIn: null,
                 status: 'ABSENT',
                 user: emp,
                 isVirtual: true,
-                notes: 'Not Checked In Today'
+                notes: 'Not Checked In Today',
             }));
         }
 
         if (selectedUser) {
-            base = logs.filter(l => String(l.userId) === String(selectedUser));
+            base = logs.filter((l) => String(l.userId) === String(selectedUser));
         }
-        
+
         if (globalSearch) {
-            base = base.filter(l => 
-                l.user?.name?.toLowerCase().includes(globalSearch.toLowerCase()) ||
-                l.user?.email?.toLowerCase().includes(globalSearch.toLowerCase())
+            base = base.filter(
+                (l) =>
+                    l.user?.name?.toLowerCase().includes(globalSearch.toLowerCase()) ||
+                    l.user?.email?.toLowerCase().includes(globalSearch.toLowerCase())
             );
         }
         return base;
     }, [logs, mode, globalSearch, selectedUser, employees]);
 
     const openEditModal = (log) => {
-        const ymd = log.checkIn ? new Date(log.checkIn).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-        const toHHMM = (d) => d ? new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+        const ymd = log.checkIn
+            ? new Date(log.checkIn).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+            : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        const toHHMM = (d) =>
+            d
+                ? new Date(d).toLocaleTimeString('en-GB', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      timeZone: 'Asia/Kolkata',
+                  })
+                : '';
         setEditModal({
             mode: 'edit',
             id: log.id,
@@ -227,7 +240,7 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
             checkInTime: toHHMM(log.checkIn) || '09:30',
             checkOutTime: log.checkOut && !log.isAutoCheckout ? toHHMM(log.checkOut) : '',
             status: log.status || 'PRESENT',
-            notes: log.notes || ''
+            notes: log.notes || '',
         });
     };
 
@@ -245,7 +258,7 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
                     checkIn,
                     checkOut,
                     status: editModal.status,
-                    notes: editModal.notes
+                    notes: editModal.notes,
                 });
                 showToast('Attendance log updated.', 'success');
             } else {
@@ -254,7 +267,7 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
                     checkIn,
                     checkOut,
                     status: editModal.status,
-                    notes: editModal.notes
+                    notes: editModal.notes,
                 });
                 showToast('Manual attendance recorded.', 'success');
             }
@@ -269,225 +282,298 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
 
     const handleExcelExport = () => {
         exportToExcel({
-            selectedUser, employees, logs, range, customDates,
-            selectedMonth, selectedYear, holidays, notices,
-            resolveLoc, offices, showToast
+            selectedUser,
+            employees,
+            logs,
+            range,
+            customDates,
+            selectedMonth,
+            selectedYear,
+            holidays,
+            notices,
+            resolveLoc,
+            offices,
+            showToast,
         });
     };
 
     const handlePDFExport = () => {
         exportToPDF({
-            selectedUser, employees, logs, range, customDates,
-            selectedMonth, selectedYear, holidays, notices, showToast
+            selectedUser,
+            employees,
+            logs,
+            range,
+            customDates,
+            selectedMonth,
+            selectedYear,
+            holidays,
+            notices,
+            showToast,
         });
     };
 
     return (
-        <div className="flex-1 space-y-8 animate-in fade-in duration-500">
+        <div className="max-w-7xl mx-auto flex flex-col gap-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900 dark:text-white tracking-tight">
+                        Attendance Logs & Reports
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        Filter check-ins by employee or date window, adjust entries, and export payroll reports
+                    </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => setShowHolidayModal(true)}>
+                        <Calendar size={14} /> Holidays
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={handleExcelExport}>
+                        <FileSpreadsheet size={14} className="text-emerald-600 dark:text-emerald-400" /> Excel
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={handlePDFExport}>
+                        <FileText size={14} className="text-rose-600 dark:text-rose-400" /> PDF
+                    </Button>
+                    <Button
+                        size="sm"
+                        onClick={() =>
+                            setEditModal({
+                                mode: 'create',
+                                userId: selectedUser || employees[0]?.id || '',
+                                date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+                                checkInTime: '09:30',
+                                checkOutTime: '18:30',
+                                status: 'PRESENT',
+                                notes: 'Admin manual entry',
+                            })
+                        }
+                    >
+                        <Plus size={14} /> Add Punch
+                    </Button>
+                </div>
+            </div>
+
             <StatsCards loading={loading} stats={stats} />
 
-            <div className="glass-panel flex-1">
-                <div className="flex flex-col gap-6 mb-8 p-4">
-                    <div className="flex justify-between items-center">
-                        <div className="flex gap-2">
-                            <button className={`nav-item ${mode==='detailed'?'active':''}`} onClick={()=>setMode('detailed')}>Detailed Report</button>
-                            <button className={`nav-item ${mode==='absent'?'active':''}`} onClick={()=>setMode('absent')}>Absence Log</button>
-                            <button className="nav-item border-emerald-500/30 text-emerald-500 hover:bg-emerald-500/10" onClick={()=>setShowHolidayModal(true)}>Manage Holidays</button>
+            <Card padded={false} className="overflow-visible">
+                {/* Filter Toolbar */}
+                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-white/10 space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                                <button
+                                    type="button"
+                                    onClick={() => setMode('detailed')}
+                                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                                        mode === 'detailed'
+                                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                                            : 'text-slate-600 dark:text-slate-400'
+                                    }`}
+                                >
+                                    Detailed Logs
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setMode('absent')}
+                                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                                        mode === 'absent'
+                                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                                            : 'text-slate-600 dark:text-slate-400'
+                                    }`}
+                                >
+                                    Absent Today
+                                </button>
+                            </div>
                         </div>
-                        <div className="flex gap-4 items-center">
+
+                        <div className="flex flex-wrap items-center gap-2.5">
                             {mode !== 'absent' && (
-                                <EmployeeSelector 
+                                <EmployeeSelector
                                     employees={employees}
                                     selectedUser={selectedUser}
                                     setSelectedUser={setSelectedUser}
                                 />
                             )}
-                            <button className="nav-item opacity-40 hover:opacity-100 transition-opacity" onClick={fetchL} title="Refresh Data">
-                                <History size={14} className={refreshing ? 'animate-spin text-violet-500' : ''} />
-                            </button>
-                            
-                            <button onClick={handleExcelExport} className="nav-item opacity-40 hover:opacity-100 transition-opacity" title="Export Excel">
-                                <FileSpreadsheet size={16} />
-                            </button>
-
-                            <button onClick={handlePDFExport} className="nav-item opacity-40 hover:opacity-100 transition-opacity" title="Export PDF">
-                                <FileText size={16} />
-                            </button>
-
-                            <button
-                                onClick={() => setEditModal({
-                                    mode: 'create',
-                                    userId: selectedUser || (employees[0]?.id || ''),
-                                    date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
-                                    checkInTime: '09:30',
-                                    checkOutTime: '18:30',
-                                    status: 'PRESENT',
-                                    notes: 'Admin manual entry'
-                                })}
-                                className="nav-item border-violet-500/30 text-violet-400 hover:bg-violet-500/10 flex items-center gap-1.5"
-                                title="Record Manual Punch"
-                            >
-                                <Plus size={14} /> Add Punch
-                            </button>
+                            <Button variant="secondary" size="sm" onClick={fetchL} title="Refresh">
+                                <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+                            </Button>
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-4 items-center bg-white/5 p-4 rounded-2xl border border-white/5">
-                        {mode !== 'absent' && (
-                            <div className="flex gap-1 bg-black/40 p-1 rounded-xl">
-                                {['all', 'today', 'weekly', 'monthly', 'yearly', 'custom'].map(r => (
-                                    <button 
-                                        key={r} 
+                    {mode !== 'absent' && (
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                                {['all', 'today', 'weekly', 'monthly', 'yearly', 'custom'].map((r) => (
+                                    <button
+                                        key={r}
+                                        type="button"
                                         onClick={() => setRange(r)}
-                                        className={`px-4 py-1.5 rounded-lg text-[9px] font-black uppercase transition-all ${range === r ? 'bg-violet-600 text-white shadow-lg' : 'text-slate-500 hover:text-white'}`}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-all cursor-pointer ${
+                                            range === r
+                                                ? 'bg-indigo-600 text-white shadow-sm'
+                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                        }`}
                                     >
                                         {r === 'all' ? 'All Time' : r}
                                     </button>
                                 ))}
                             </div>
-                        )}
 
-                        {range === 'custom' && mode !== 'absent' && (
-                            <div className="flex gap-3 animate-in slide-in-from-left-4 duration-300">
-                                <div className="flex items-center gap-2">
-                                    <span className="text-[9px] font-black text-slate-700 uppercase">From</span>
-                                    <input 
-                                        type="date" 
+                            {range === 'custom' && (
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <span className="font-semibold text-slate-500">From</span>
+                                    <input
+                                        type="date"
                                         value={customDates.start}
-                                        onChange={(e) => setCustomDates(prev => ({ ...prev, start: e.target.value }))}
-                                        className="bg-transparent border-b border-white/10 text-[10px] font-bold text-white outline-none p-1"
+                                        onChange={(e) =>
+                                            setCustomDates((prev) => ({ ...prev, start: e.target.value }))
+                                        }
+                                        className="proto-input py-1.5 w-auto"
                                     />
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-[9px] font-black text-slate-700 uppercase">To</span>
-                                    <input 
-                                        type="date" 
+                                    <span className="font-semibold text-slate-500">To</span>
+                                    <input
+                                        type="date"
                                         value={customDates.end}
-                                        onChange={(e) => setCustomDates(prev => ({ ...prev, end: e.target.value }))}
-                                        className="bg-transparent border-b border-white/10 text-[10px] font-bold text-white outline-none p-1"
+                                        onChange={(e) =>
+                                            setCustomDates((prev) => ({ ...prev, end: e.target.value }))
+                                        }
+                                        className="proto-input py-1.5 w-auto"
                                     />
-                                </div>
-                            </div>
-                        )}
-
-                        {range === 'monthly' && mode !== 'absent' && (
-                            <div className="flex gap-3 animate-in slide-in-from-left-4 duration-300">
-                                <ModernSelect 
-                                    value={selectedMonth}
-                                    onChange={setSelectedMonth}
-                                    options={months.map((m, i) => ({ label: m, value: i }))}
-                                />
-                                <ModernSelect 
-                                    value={selectedYear}
-                                    onChange={setSelectedYear}
-                                    options={years.map(y => ({ label: String(y), value: y }))}
-                                />
-                            </div>
-                        )}
-                    </div>
-                </div>
-
-                <AttendanceTable 
-                    loading={loading} 
-                    filtered={filtered} 
-                    selectedUser={selectedUser} 
-                    resolveLoc={resolveLoc} 
-                    offices={offices} 
-                    onEditLog={openEditModal}
-                />
-            </div>
-
-            <HolidayRegistryModal 
-                isOpen={showHolidayModal} 
-                onClose={() => setShowHolidayModal(false)} 
-                holidays={holidays} 
-                setHolidays={setHolidays} 
-            />
-
-            {editModal && (
-                <div className="modal-overlay z-[2000]">
-                    <div className="modal-content w-[460px]">
-                        <button className="close-btn" onClick={() => setEditModal(null)}><X size={18} /></button>
-                        <h3 className="italic font-black uppercase mb-6">
-                            {editModal.mode === 'edit' ? `Adjust Log: ${editModal.employeeName}` : 'Record Manual Punch'}
-                        </h3>
-                        <form onSubmit={handleSaveAdjustment} className="space-y-5">
-                            {editModal.mode === 'create' && (
-                                <div>
-                                    <label className="label-proto">Employee</label>
-                                    <select
-                                        value={editModal.userId}
-                                        onChange={(e) => setEditModal({ ...editModal, userId: e.target.value })}
-                                        required
-                                        className="proto-input"
-                                    >
-                                        {employees.map((emp) => (
-                                            <option key={emp.id} value={emp.id}>{emp.name} ({emp.email})</option>
-                                        ))}
-                                    </select>
                                 </div>
                             )}
+
+                            {range === 'monthly' && (
+                                <div className="flex items-center gap-2">
+                                    <ModernSelect
+                                        value={selectedMonth}
+                                        onChange={setSelectedMonth}
+                                        options={months.map((m, i) => ({ label: m, value: i }))}
+                                    />
+                                    <ModernSelect
+                                        value={selectedYear}
+                                        onChange={setSelectedYear}
+                                        options={years.map((y) => ({ label: String(y), value: y }))}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                <AttendanceTable
+                    loading={loading}
+                    filtered={filtered}
+                    selectedUser={selectedUser}
+                    resolveLoc={resolveLoc}
+                    offices={offices}
+                    onEditLog={openEditModal}
+                />
+            </Card>
+
+            <HolidayRegistryModal
+                isOpen={showHolidayModal}
+                onClose={() => setShowHolidayModal(false)}
+                holidays={holidays}
+                setHolidays={setHolidays}
+            />
+
+            <Modal
+                open={Boolean(editModal)}
+                onClose={() => setEditModal(null)}
+                title={editModal?.mode === 'edit' ? `Adjust Log: ${editModal?.employeeName}` : 'Record Manual Punch'}
+                size="sm"
+            >
+                {editModal && (
+                    <form onSubmit={handleSaveAdjustment} className="space-y-4">
+                        {editModal.mode === 'create' && (
                             <div>
-                                <label className="label-proto">Shift Date (IST)</label>
+                                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                    Employee
+                                </label>
+                                <select
+                                    value={editModal.userId}
+                                    onChange={(e) => setEditModal({ ...editModal, userId: e.target.value })}
+                                    required
+                                    className="proto-input"
+                                >
+                                    {employees.map((emp) => (
+                                        <option key={emp.id} value={emp.id}>
+                                            {emp.name} ({emp.email})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Shift Date (IST)
+                            </label>
+                            <input
+                                type="date"
+                                value={editModal.date}
+                                onChange={(e) => setEditModal({ ...editModal, date: e.target.value })}
+                                required
+                                className="proto-input"
+                            />
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                    Check-In
+                                </label>
                                 <input
-                                    type="date"
-                                    value={editModal.date}
-                                    onChange={(e) => setEditModal({ ...editModal, date: e.target.value })}
+                                    type="time"
+                                    value={editModal.checkInTime}
+                                    onChange={(e) => setEditModal({ ...editModal, checkInTime: e.target.value })}
                                     required
                                     className="proto-input"
                                 />
                             </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="label-proto">Check-In</label>
-                                    <input
-                                        type="time"
-                                        value={editModal.checkInTime}
-                                        onChange={(e) => setEditModal({ ...editModal, checkInTime: e.target.value })}
-                                        required
-                                        className="proto-input"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="label-proto">Check-Out</label>
-                                    <input
-                                        type="time"
-                                        value={editModal.checkOutTime}
-                                        onChange={(e) => setEditModal({ ...editModal, checkOutTime: e.target.value })}
-                                        className="proto-input"
-                                    />
-                                </div>
-                            </div>
                             <div>
-                                <label className="label-proto">Status</label>
-                                <select
-                                    value={editModal.status}
-                                    onChange={(e) => setEditModal({ ...editModal, status: e.target.value })}
-                                    className="proto-input"
-                                >
-                                    <option value="PRESENT">PRESENT</option>
-                                    <option value="LATE">LATE</option>
-                                    <option value="ABSENT">ABSENT</option>
-                                    <option value="LEAVE">LEAVE</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label className="label-proto">Notes</label>
+                                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                    Check-Out
+                                </label>
                                 <input
-                                    type="text"
-                                    value={editModal.notes}
-                                    onChange={(e) => setEditModal({ ...editModal, notes: e.target.value })}
+                                    type="time"
+                                    value={editModal.checkOutTime}
+                                    onChange={(e) => setEditModal({ ...editModal, checkOutTime: e.target.value })}
                                     className="proto-input"
-                                    placeholder="Admin manual adjustment"
                                 />
                             </div>
-                            <button type="submit" disabled={savingLog} className="btn-primary h-12">
-                                {savingLog ? <Loader2 className="animate-spin mx-auto size-4" /> : 'SAVE ATTENDANCE'}
-                            </button>
-                        </form>
-                    </div>
-                </div>
-            )}
+                        </div>
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Status
+                            </label>
+                            <select
+                                value={editModal.status}
+                                onChange={(e) => setEditModal({ ...editModal, status: e.target.value })}
+                                className="proto-input"
+                            >
+                                <option value="PRESENT">PRESENT</option>
+                                <option value="LATE">LATE</option>
+                                <option value="ABSENT">ABSENT</option>
+                                <option value="LEAVE">LEAVE</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Notes
+                            </label>
+                            <input
+                                type="text"
+                                value={editModal.notes}
+                                onChange={(e) => setEditModal({ ...editModal, notes: e.target.value })}
+                                className="proto-input"
+                                placeholder="Admin manual adjustment"
+                            />
+                        </div>
+                        <Button type="submit" loading={savingLog} className="w-full" size="lg">
+                            Save Attendance
+                        </Button>
+                    </form>
+                )}
+            </Modal>
         </div>
     );
 };

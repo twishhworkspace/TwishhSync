@@ -1,18 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from '../api/axios';
-import { 
-    Bell, 
-    Calendar, 
-    Plus, 
-    Trash2, 
-    Megaphone, 
-    Loader2,
-    X,
-    Info,
-    AlertTriangle
-} from 'lucide-react';
+import { Bell, Calendar, Plus, Trash2, Megaphone, Info } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import Skeleton from '../components/Skeleton';
+import { Button, Card, StatusBadge, Modal, ConfirmDialog, EmptyState } from '../components/ui';
 
 const NoticesView = () => {
     const { showToast } = useToast();
@@ -21,21 +12,21 @@ const NoticesView = () => {
     const [showAddModal, setShowAddModal] = useState(false);
     const [confirmDeleteId, setConfirmDeleteId] = useState(null);
     const [isSaving, setIsSaving] = useState(false);
-    
+
     const [formData, setFormData] = useState({
         title: '',
         message: '',
         type: 'NOTICE',
-        scheduledDate: ''
+        scheduledDate: '',
     });
 
     const fetchNotices = useCallback(async () => {
         setLoading(true);
         try {
             const res = await axios.get('admin/notices');
-            setNotices(res.data);
-        } catch (err) {
-            showToast("Failed to fetch notification board", "error");
+            setNotices(Array.isArray(res.data) ? res.data : []);
+        } catch {
+            showToast('Failed to fetch notices.', 'error');
         } finally {
             setLoading(false);
         }
@@ -51,14 +42,14 @@ const NoticesView = () => {
         try {
             await axios.post('admin/notices', {
                 ...formData,
-                scheduledDate: formData.scheduledDate || undefined
+                scheduledDate: formData.scheduledDate || undefined,
             });
-            showToast("Communication Broadcasted Successfully", "success");
+            showToast('Announcement published.', 'success');
             setShowAddModal(false);
             setFormData({ title: '', message: '', type: 'NOTICE', scheduledDate: '' });
             fetchNotices();
         } catch (err) {
-            showToast(err.response?.data?.error || "Signal Interrupted: Failed to broadcast", "error");
+            showToast(err.response?.data?.error || 'Failed to publish notice.', 'error');
         } finally {
             setIsSaving(false);
         }
@@ -67,183 +58,191 @@ const NoticesView = () => {
     const handleDelete = async (id) => {
         try {
             await axios.delete(`admin/notices/${id}`);
-            showToast("Communication Retracted", "info");
+            showToast('Notice removed.', 'info');
             setConfirmDeleteId(null);
             fetchNotices();
         } catch (err) {
-            showToast(err.response?.data?.error || "Failed to retract communication", "error");
+            showToast(err.response?.data?.error || 'Failed to delete notice.', 'error');
         }
     };
 
     return (
-        <div className="flex-1 flex flex-col gap-8 pb-20 animate-in fade-in slide-in-from-bottom-4 duration-700">
-            <div className="flex justify-between items-end mb-4">
+        <div className="max-w-6xl mx-auto flex flex-col gap-6 pb-8">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h2 className="italic font-black text-4xl mb-2 flex items-center gap-4 uppercase tracking-tighter">
-                        Notice Board
-                        <div className="px-2 py-0.5 bg-violet-600 text-[10px] tracking-[0.3em] italic rounded">BROADCAST_HUB</div>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900 dark:text-white tracking-tight">
+                        Notices & Holidays
                     </h2>
-                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em]">Managing Company Announcements & Holidays</p>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        Publish company announcements, shift alerts, and scheduled holidays
+                    </p>
                 </div>
 
-                <button 
-                    onClick={() => setShowAddModal(true)}
-                    className="btn-primary h-12 px-6 flex items-center gap-3 text-[10px]"
-                >
-                    <Plus size={16} /> NEW BROADCAST
-                </button>
+                <Button onClick={() => setShowAddModal(true)}>
+                    <Plus size={15} /> New Notice
+                </Button>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {loading ? (
-                    [...Array(4)].map((_, i) => (
-                        <div key={i} className="glass-panel p-8 space-y-4">
-                            <Skeleton className="h-6 w-1/2" />
-                            <Skeleton className="h-20 w-full" />
-                            <Skeleton className="h-4 w-1/4" />
-                        </div>
-                    ))
-                ) : notices.length === 0 ? (
-                    <div className="lg:col-span-2 py-20 text-center opacity-30">
-                        <Megaphone size={64} className="mx-auto mb-4" />
-                        <p className="text-[10px] font-black uppercase tracking-widest">No active communications found in current registry.</p>
-                    </div>
-                ) : (
-                    notices.map(notice => (
-                        <div key={notice.id} className={`glass-panel p-8 border-l-4 group relative transition-all hover:scale-[1.01] ${
-                            notice.type === 'HOLIDAY' ? 'border-l-emerald-500' : 'border-l-violet-500'
-                        }`}>
-                            <button 
-                                onClick={() => setConfirmDeleteId(notice.id)}
-                                className="absolute top-6 right-6 p-2 text-slate-500 hover:text-rose-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+            {loading ? (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    {[...Array(4)].map((_, i) => (
+                        <Card key={i} className="space-y-4">
+                            <Skeleton width="45%" height={20} />
+                            <Skeleton height={72} />
+                            <Skeleton width="30%" height={14} />
+                        </Card>
+                    ))}
+                </div>
+            ) : notices.length === 0 ? (
+                <Card>
+                    <EmptyState
+                        icon={Megaphone}
+                        title="No notices posted yet"
+                        description="Create a company notice or holiday reminder to notify your team."
+                        actionLabel="Create Notice"
+                        onAction={() => setShowAddModal(true)}
+                    />
+                </Card>
+            ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    {notices.map((notice) => {
+                        const isHoliday = notice.type === 'HOLIDAY';
+                        return (
+                            <Card
+                                key={notice.id}
+                                className={`relative border-l-4 ${
+                                    isHoliday ? 'border-l-emerald-500' : 'border-l-indigo-500'
+                                }`}
                             >
-                                <Trash2 size={16} />
-                            </button>
+                                <div className="flex items-start justify-between gap-3 mb-4">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <div
+                                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                                isHoliday
+                                                    ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400'
+                                                    : 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400'
+                                            }`}
+                                        >
+                                            {isHoliday ? <Calendar size={18} /> : <Bell size={18} />}
+                                        </div>
+                                        <div className="min-w-0">
+                                            <h3 className="text-base font-bold font-display text-slate-900 dark:text-white truncate">
+                                                {notice.title}
+                                            </h3>
+                                            <StatusBadge tone={isHoliday ? 'success' : 'brand'} className="mt-1">
+                                                {notice.type}
+                                            </StatusBadge>
+                                        </div>
+                                    </div>
 
-                            <div className="flex items-start gap-4 mb-6">
-                                <div className={`p-3 rounded-2xl ${
-                                    notice.type === 'HOLIDAY' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-violet-500/10 text-violet-500'
-                                }`}>
-                                    {notice.type === 'HOLIDAY' ? <Calendar size={20} /> : <Bell size={20} />}
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(notice.id)}
+                                        aria-label="Delete notice"
+                                        className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
+                                    >
+                                        <Trash2 size={16} />
+                                    </button>
                                 </div>
-                                <div>
-                                    <h3 className="italic font-black text-xl uppercase text-white leading-none mb-1">{notice.title}</h3>
-                                    <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest">{notice.type} Protocol</span>
+
+                                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap mb-4">
+                                    {notice.message}
                                 </div>
-                            </div>
 
-                            <p className="text-[13px] font-medium text-slate-300 leading-relaxed mb-8 bg-white/5 p-6 rounded-2xl border border-white/5 whitespace-pre-wrap">
-                                {notice.message}
-                            </p>
-
-                            <div className="flex items-center justify-between pt-6 border-t border-white/5">
-                                <div className="flex items-center gap-2 text-slate-600">
-                                    <Info size={12} />
-                                    <span className="text-[9px] font-black uppercase tracking-tighter">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pt-3 border-t border-slate-100 dark:border-white/10">
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <Info size={13} />
                                         Posted: {new Date(notice.createdAt).toLocaleDateString('en-GB')}
                                     </span>
+                                    {notice.scheduledDate && (
+                                        <StatusBadge tone="success">
+                                            <Calendar size={12} />
+                                            Event: {new Date(notice.scheduledDate).toLocaleDateString('en-GB')}
+                                        </StatusBadge>
+                                    )}
                                 </div>
-                                {notice.scheduledDate && (
-                                    <div className="flex items-center gap-2 px-3 py-1 bg-emerald-500/10 text-emerald-500 rounded-lg">
-                                        <Calendar size={12} />
-                                        <span className="text-[9px] font-black uppercase tracking-tighter">
-                                            Event Date: {new Date(notice.scheduledDate).toLocaleDateString('en-GB')}
-                                        </span>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    ))
-                )}
-            </div>
-
-            {showAddModal && (
-                <div className="modal-overlay">
-                    <div className="modal-content w-[500px]">
-                        <button className="close-btn" onClick={() => setShowAddModal(false)}><X size={20} /></button>
-                        <h3 className="italic font-black text-2xl uppercase mb-8">Initiate Broadcast</h3>
-                        
-                        <form onSubmit={handleSubmit} className="space-y-6 text-left">
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <label className="label-proto">Signal Type</label>
-                                    <select 
-                                        value={formData.type}
-                                        onChange={(e) => setFormData({ ...formData, type: e.target.value })}
-                                        className="proto-input"
-                                    >
-                                        <option value="NOTICE">GENERAL NOTICE</option>
-                                        <option value="HOLIDAY">HOLIDAY ANNOUNCEMENT</option>
-                                    </select>
-                                </div>
-                                <div className="space-y-2">
-                                    <label className="label-proto">Target Date (Optional)</label>
-                                    <input 
-                                        type="date" 
-                                        value={formData.scheduledDate}
-                                        onChange={(e) => setFormData({ ...formData, scheduledDate: e.target.value })}
-                                        className="proto-input"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <label className="label-proto">Communication Title</label>
-                                <input 
-                                    type="text" 
-                                    value={formData.title}
-                                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                                    placeholder="E.G. DIWALI CELEBRATION"
-                                    required
-                                    className="proto-input"
-                                />
-                            </div>
-
-                            <div className="space-y-2">
-                                <label className="label-proto">Payload Message</label>
-                                <textarea 
-                                    value={formData.message}
-                                    onChange={(e) => setFormData({ ...formData, message: e.target.value })}
-                                    className="proto-input min-h-[120px]"
-                                    placeholder="Enter your announcement payload here..."
-                                    required
-                                />
-                            </div>
-
-                            <button className="btn-primary mt-8 py-5" disabled={isSaving}>
-                                {isSaving ? <Loader2 className="animate-spin mx-auto" /> : 'DEPLOY BROADCAST'}
-                            </button>
-                        </form>
-                    </div>
+                            </Card>
+                        );
+                    })}
                 </div>
             )}
 
-            {confirmDeleteId && (
-                <div className="modal-overlay z-[2000]">
-                    <div className="modal-content w-[400px] text-center">
-                        <h3 className="italic font-black text-xl uppercase text-white mb-3">Retract Notice?</h3>
-                        <p className="text-[11px] font-bold text-slate-400 leading-relaxed mb-8">
-                            This announcement or holiday notice will be removed from all employee dashboards.
-                        </p>
-                        <div className="flex gap-4">
-                            <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="flex-1 py-3 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400"
+            <Modal
+                open={showAddModal}
+                onClose={() => setShowAddModal(false)}
+                title="Create Announcement"
+                subtitle="Broadcast a notice or scheduled holiday to all employees"
+                size="md"
+            >
+                <form onSubmit={handleSubmit} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Type
+                            </label>
+                            <select
+                                value={formData.type}
+                                onChange={(e) => setFormData({ ...formData, type: e.target.value })}
+                                className="proto-input"
                             >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => handleDelete(confirmDeleteId)}
-                                className="flex-1 py-3 bg-rose-600 hover:bg-rose-500 rounded-xl text-[10px] font-black uppercase tracking-widest text-white"
-                            >
-                                Retract
-                            </button>
+                                <option value="NOTICE">General Notice</option>
+                                <option value="HOLIDAY">Holiday Announcement</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                                Event Date (Optional)
+                            </label>
+                            <input
+                                type="date"
+                                value={formData.scheduledDate}
+                                onChange={(e) => setFormData({ ...formData, scheduledDate: e.target.value })}
+                                className="proto-input"
+                            />
                         </div>
                     </div>
-                </div>
-            )}
+
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Title
+                        </label>
+                        <input
+                            type="text"
+                            value={formData.title}
+                            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                            placeholder="e.g. Republic Day Holiday"
+                            required
+                            className="proto-input"
+                        />
+                    </div>
+
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Message
+                        </label>
+                        <textarea
+                            value={formData.message}
+                            onChange={(e) => setFormData({ ...formData, message: e.target.value })}
+                            className="proto-input min-h-[120px] resize-none"
+                            placeholder="Write the announcement details..."
+                            required
+                        />
+                    </div>
+
+                    <Button type="submit" loading={isSaving} className="w-full" size="lg">
+                        Publish Announcement
+                    </Button>
+                </form>
+            </Modal>
+
+            <ConfirmDialog
+                open={Boolean(confirmDeleteId)}
+                onClose={() => setConfirmDeleteId(null)}
+                onConfirm={() => handleDelete(confirmDeleteId)}
+                title="Remove Announcement?"
+                message="This notice or holiday entry will be removed from all employee dashboards."
+                confirmLabel="Remove"
+            />
         </div>
     );
 };

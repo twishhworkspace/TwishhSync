@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import axios from '../api/axios';
-import { Loader2, MessageSquare, Plus, ChevronRight, User, Shield, X } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { MessageSquare, Plus, ChevronRight, User, Shield } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import Skeleton from '../components/Skeleton';
+import { Button, Card, StatusBadge, Modal, EmptyState } from '../components/ui';
 
 const CompanySupportView = () => {
     const [tickets, setTickets] = useState([]);
@@ -18,208 +19,241 @@ const CompanySupportView = () => {
     const fetchTickets = async () => {
         try {
             const r = await axios.get('admin/tickets');
-            setTickets(r.data);
+            setTickets(Array.isArray(r.data) ? r.data : []);
         } catch (err) {
             console.error('Ticket Fetch Failure:', err);
-        } finally { setLoading(false); }
+        } finally {
+            setLoading(false);
+        }
     };
 
-    const handleCreate = async () => {
+    const handleCreate = async (e) => {
+        e.preventDefault();
         if (!subject.trim() || !description.trim()) return;
         setSending(true);
         try {
             await axios.post('admin/tickets', { subject, description, priority });
-            showToast("Support Ticket Dispatched", "success");
+            showToast('Support ticket submitted.', 'success');
             setShowNewModal(false);
-            setSubject(''); setDescription('');
+            setSubject('');
+            setDescription('');
             fetchTickets();
         } catch (err) {
-            showToast(err.response?.data?.error || "Transmission Error", "error");
-        } finally { setSending(false); }
+            showToast(err.response?.data?.error || 'Unable to create ticket.', 'error');
+        } finally {
+            setSending(false);
+        }
     };
 
-    useEffect(() => { fetchTickets(); }, []);
+    useEffect(() => {
+        fetchTickets();
+    }, []);
 
-    if (loading) return <div className="p-20 opacity-40 text-center"><Loader2 className="animate-spin mx-auto" /></div>;
+    if (loading) {
+        return (
+            <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
+                {Array(4)
+                    .fill(0)
+                    .map((_, i) => (
+                        <Card key={i} className="space-y-3">
+                            <Skeleton width="40%" height={16} />
+                            <Skeleton width="75%" height={22} />
+                            <Skeleton height={42} />
+                        </Card>
+                    ))}
+            </div>
+        );
+    }
 
     return (
-        <div className="flex-1 space-y-8 animate-in fade-in duration-700">
-            <div className="flex justify-between items-end mb-8">
+        <div className="max-w-6xl mx-auto flex flex-col gap-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h3 className="italic font-black text-3xl uppercase tracking-tighter text-white">Technical <span className="text-violet-500">Support.</span></h3>
-                    <p className="text-[10px] font-black uppercase text-slate-700 tracking-[0.4em]">Direct Uplink to Platform Master Control</p>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900 dark:text-white tracking-tight">
+                        Technical Support
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        Submit support tickets and track replies from the platform team
+                    </p>
                 </div>
-                <button onClick={() => setShowNewModal(true)} className="btn-primary h-14 px-8 flex items-center gap-3">
-                    <Plus size={18} /> INITIATE NEW TICKET
-                </button>
+                <Button onClick={() => setShowNewModal(true)}>
+                    <Plus size={15} /> New Ticket
+                </Button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {Array.isArray(tickets) && tickets.length > 0 ? (
-                    tickets.map((t, i) => (
-                        <motion.div 
-                        key={t.id}
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: i * 0.05 }}
-                        onClick={() => setSelectedTicket(t)}
-                        className="glass-panel p-8 group hover:border-violet-500/30 transition-all cursor-pointer relative overflow-hidden"
-                    >
-                        <div className="absolute top-0 right-0 p-6">
-                             <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded ${t.status === 'OPEN' ? 'bg-amber-500 text-black' : 'bg-emerald-500 text-black'}`}>
-                                {t.status}
-                            </span>
-                        </div>
-
-                        <div className="flex items-center gap-4 mb-6 text-slate-700">
-                            <MessageSquare size={16} />
-                            <span className="text-[9px] font-black uppercase tracking-widest">{t.priority} PRIORITY</span>
-                            <span className="text-[8px] font-mono text-slate-800">{new Date(t.createdAt || Date.now()).toLocaleDateString('en-GB')}</span>
-                        </div>
-                        <h4 className="text-sm font-black text-white mb-2 truncate uppercase italic">{t.subject || 'UNTITLED SIGNAL'}</h4>
-                        <p className="text-[10px] text-slate-500 font-bold leading-relaxed mb-6 line-clamp-2 uppercase tracking-tight">{t.description}</p>
-                        
-                        <div className="flex items-center justify-between border-t border-white/5 pt-6">
-                            <div className="flex items-center gap-2">
-                                <User size={12} className="text-violet-500" />
-                                <span className="text-[9px] font-black text-slate-300 uppercase">Initiated by {t?.user?.name || 'FIELD AGENT'}</span>
-                            </div>
-                            <div className="flex gap-1 items-center">
-                                {Array.isArray(t?.replies) && t.replies.length > 0 && <span className="text-[8px] font-black text-violet-500 uppercase">{t.replies.length} REPLIES</span>}
-                                <ChevronRight size={14} className="text-slate-700 group-hover:translate-x-1 transition-transform" />
-                            </div>
-                        </div>
-                    </motion.div>
-                    ))
-                ) : (
-                    <div className="col-span-2 p-20 text-center opacity-20 border-2 border-dashed border-white/5 rounded-3xl">
-                        <Shield size={48} className="mx-auto mb-6" />
-                        <h4 className="text-xl font-black uppercase italic">No active support nodes.</h4>
-                        <p className="text-[10px] font-bold uppercase tracking-[0.4em] mt-2">Platform secure and operating at nominal capacity.</p>
-                    </div>
-                )}
-            </div>
-
-            {/* Ticket Details & Replies Modal */}
-            <AnimatePresence>
-                {selectedTicket && (
-                    <div className="modal-overlay z-[10000]">
-                        <motion.div
-                            initial={{ scale: 0.95, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.95, opacity: 0 }}
-                            className="modal-content w-[620px] p-10 max-h-[85vh] overflow-y-auto custom-scrollbar"
-                        >
-                            <div className="flex justify-between items-start mb-6">
-                                <div>
-                                    <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded ${selectedTicket.status === 'OPEN' ? 'bg-amber-500 text-black' : 'bg-emerald-500 text-black'}`}>
-                                        {selectedTicket.status}
-                                    </span>
-                                    <h3 className="italic font-black text-xl uppercase text-white mt-3">{selectedTicket.subject}</h3>
-                                    <p className="text-[9px] font-black uppercase text-slate-500 mt-1">
-                                        {selectedTicket.priority} PRIORITY • {new Date(selectedTicket.createdAt).toLocaleString('en-GB')}
-                                    </p>
+            {tickets.length === 0 ? (
+                <Card>
+                    <EmptyState
+                        icon={Shield}
+                        title="No open support tickets"
+                        description="Need help with geofencing, billing, or employee onboarding? Open a ticket anytime."
+                        actionLabel="Open Ticket"
+                        onAction={() => setShowNewModal(true)}
+                    />
+                </Card>
+            ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    {tickets.map((t) => (
+                        <Card key={t.id} onClick={() => setSelectedTicket(t)} className="flex flex-col justify-between gap-4">
+                            <div>
+                                <div className="flex items-center justify-between gap-2 mb-3">
+                                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                                        <MessageSquare size={14} className="text-indigo-500" />
+                                        <span className="font-semibold">{t.priority} Priority</span>
+                                        <span>•</span>
+                                        <span className="font-mono">
+                                            {new Date(t.createdAt || Date.now()).toLocaleDateString('en-GB')}
+                                        </span>
+                                    </div>
+                                    <StatusBadge tone={t.status === 'OPEN' ? 'warning' : 'success'}>
+                                        {t.status}
+                                    </StatusBadge>
                                 </div>
-                                <button onClick={() => setSelectedTicket(null)} className="close-btn"><X size={18} /></button>
-                            </div>
 
-                            <div className="p-5 bg-white/5 border border-white/5 rounded-2xl mb-6">
-                                <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">{selectedTicket.description}</p>
-                            </div>
-
-                            <div className="space-y-3">
-                                <h4 className="text-[9px] font-black uppercase tracking-widest text-slate-500">
-                                    Master Control Replies ({selectedTicket.replies?.length || 0})
+                                <h4 className="text-base font-bold font-display text-slate-900 dark:text-white mb-1.5 truncate">
+                                    {t.subject || 'Untitled Ticket'}
                                 </h4>
-                                {Array.isArray(selectedTicket.replies) && selectedTicket.replies.length > 0 ? (
-                                    selectedTicket.replies.map((rep) => (
-                                        <div key={rep.id} className="p-4 rounded-xl bg-violet-600/10 border border-violet-500/20">
-                                            <div className="flex justify-between items-center mb-1.5">
-                                                <span className="text-[9px] font-black uppercase text-violet-400">
-                                                    {rep.isAdmin ? 'Master Control' : (rep.user?.name || 'Support')}
-                                                </span>
-                                                <span className="text-[8px] font-mono text-slate-500">
-                                                    {new Date(rep.createdAt).toLocaleString('en-GB')}
-                                                </span>
-                                            </div>
-                                            <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{rep.message}</p>
-                                        </div>
-                                    ))
-                                ) : (
-                                    <p className="text-[10px] font-bold text-slate-600 uppercase italic py-4 text-center border border-dashed border-white/5 rounded-xl">
-                                        Awaiting Master Control response.
-                                    </p>
-                                )}
+                                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                                    {t.description}
+                                </p>
                             </div>
-                        </motion.div>
+
+                            <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-white/10 text-xs">
+                                <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-medium">
+                                    <User size={13} className="text-indigo-500" />
+                                    {t?.user?.name || 'Admin'}
+                                </span>
+                                <span className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400">
+                                    {t?.replies?.length ? `${t.replies.length} replies` : 'View thread'}
+                                    <ChevronRight size={14} />
+                                </span>
+                            </div>
+                        </Card>
+                    ))}
+                </div>
+            )}
+
+            {/* Ticket Thread Modal */}
+            <Modal
+                open={Boolean(selectedTicket)}
+                onClose={() => setSelectedTicket(null)}
+                title={selectedTicket?.subject || 'Support Ticket'}
+                subtitle={
+                    selectedTicket
+                        ? `${selectedTicket.priority} Priority • ${new Date(selectedTicket.createdAt).toLocaleString('en-GB')}`
+                        : ''
+                }
+                size="lg"
+            >
+                {selectedTicket && (
+                    <div className="space-y-5">
+                        <div className="flex items-center gap-2">
+                            <StatusBadge tone={selectedTicket.status === 'OPEN' ? 'warning' : 'success'}>
+                                {selectedTicket.status}
+                            </StatusBadge>
+                        </div>
+
+                        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-white/10 text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                            {selectedTicket.description}
+                        </div>
+
+                        <div className="space-y-3">
+                            <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                                Replies ({selectedTicket.replies?.length || 0})
+                            </h4>
+                            {Array.isArray(selectedTicket.replies) && selectedTicket.replies.length > 0 ? (
+                                selectedTicket.replies.map((rep) => (
+                                    <div
+                                        key={rep.id}
+                                        className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/20"
+                                    >
+                                        <div className="flex justify-between items-center mb-1.5 text-xs">
+                                            <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                                                {rep.isAdmin ? 'Platform Support' : rep.user?.name || 'User'}
+                                            </span>
+                                            <span className="font-mono text-slate-400">
+                                                {new Date(rep.createdAt).toLocaleString('en-GB')}
+                                            </span>
+                                        </div>
+                                        <p className="text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
+                                            {rep.message}
+                                        </p>
+                                    </div>
+                                ))
+                            ) : (
+                                <p className="text-xs text-slate-500 py-5 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl">
+                                    Awaiting support response.
+                                </p>
+                            )}
+                        </div>
                     </div>
                 )}
-            </AnimatePresence>
+            </Modal>
 
             {/* New Ticket Modal */}
-            <AnimatePresence>
-                {showNewModal && (
-                    <div className="modal-overlay z-[10000]">
-                        <motion.div 
-                            initial={{ scale: 0.9, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.9, opacity: 0 }}
-                            className="modal-content w-[600px] p-12 overflow-visible"
-                        >
-                            <h3 className="italic font-black text-2xl uppercase mb-8 text-white">Initiate Technical <span className="text-violet-500">Uplink.</span></h3>
-                            
-                            <div className="space-y-6">
-                                <div className="space-y-2">
-                                    <label className="text-[9px] font-black uppercase text-slate-700 tracking-widest">Subject Protocol</label>
-                                    <input 
-                                        type="text" 
-                                        value={subject}
-                                        onChange={(e) => setSubject(e.target.value)}
-                                        placeholder="E.G., GEODATA SYNC ERROR"
-                                        className="modal-input h-14"
-                                        autoComplete="off"
-                                    />
-                                </div>
-
-                                <div className="space-y-2">
-                                    <label className="text-[9px] font-black uppercase text-slate-700 tracking-widest">Priority Tier</label>
-                                    <select 
-                                        value={priority}
-                                        onChange={(e) => setPriority(e.target.value)}
-                                        className="modal-input h-14 appearance-none"
-                                    >
-                                        <option value="LOW">LOW - NON-CRITICAL</option>
-                                        <option value="NORMAL">NORMAL - STANDARD</option>
-                                        <option value="HIGH">HIGH - PRIORITY</option>
-                                        <option value="URGENT">URGENT - SYSTEM LOCK</option>
-                                    </select>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <label className="text-[9px] font-black uppercase text-slate-700 tracking-widest">Situation Description</label>
-                                    <textarea 
-                                        value={description}
-                                        onChange={(e) => setDescription(e.target.value)}
-                                        placeholder="DESCRIBE THE TECHNICAL IMPERFECTION..."
-                                        className="modal-input h-40 py-6"
-                                    />
-                                </div>
-
-                                <div className="flex gap-4 pt-4">
-                                    <button onClick={() => setShowNewModal(false)} className="flex-1 h-14 text-[10px] font-black uppercase tracking-widest text-slate-700 hover:text-white transition-colors">ABORT</button>
-                                    <button 
-                                        onClick={handleCreate} 
-                                        disabled={sending || !subject.trim() || !description.trim()}
-                                        className="flex-[2] btn-primary h-14"
-                                    >
-                                        {sending ? <Loader2 className="animate-spin mx-auto" /> : 'DISPATCH TO MASTER CONTROL'}
-                                    </button>
-                                </div>
-                            </div>
-                        </motion.div>
+            <Modal
+                open={showNewModal}
+                onClose={() => setShowNewModal(false)}
+                title="Open Support Ticket"
+                subtitle="Describe your issue and priority level"
+                size="md"
+            >
+                <form onSubmit={handleCreate} className="space-y-4">
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Subject
+                        </label>
+                        <input
+                            type="text"
+                            value={subject}
+                            onChange={(e) => setSubject(e.target.value)}
+                            placeholder="e.g. Geofence boundary question"
+                            required
+                            className="proto-input"
+                            autoComplete="off"
+                        />
                     </div>
-                )}
-            </AnimatePresence>
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Priority
+                        </label>
+                        <select
+                            value={priority}
+                            onChange={(e) => setPriority(e.target.value)}
+                            className="proto-input"
+                        >
+                            <option value="LOW">Low — General question</option>
+                            <option value="NORMAL">Normal — Standard request</option>
+                            <option value="HIGH">High — Urgent issue</option>
+                            <option value="URGENT">Urgent — System blocker</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
+                            Description
+                        </label>
+                        <textarea
+                            value={description}
+                            onChange={(e) => setDescription(e.target.value)}
+                            placeholder="Describe the issue in detail..."
+                            required
+                            className="proto-input min-h-[120px] resize-none"
+                        />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                        <Button variant="secondary" onClick={() => setShowNewModal(false)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            type="submit"
+                            loading={sending}
+                            disabled={!subject.trim() || !description.trim()}
+                        >
+                            Submit Ticket
+                        </Button>
+                    </div>
+                </form>
+            </Modal>
         </div>
     );
 };

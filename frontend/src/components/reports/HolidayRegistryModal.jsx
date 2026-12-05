@@ -1,11 +1,10 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { Calendar, Trash2 } from 'lucide-react';
+import { Modal, Button } from '../ui';
 
-const HolidayRegistryModal = ({ isOpen, onClose, holidays, setHolidays }) => {
-    if (!isOpen) return null;
-
+const HolidayRegistryModal = ({ isOpen, onClose, holidays = [], setHolidays }) => {
     const handleRemove = (h) => {
-        const next = holidays.filter(x => x !== h);
+        const next = holidays.filter((x) => x !== h);
         setHolidays(next);
         localStorage.setItem('company_holidays', JSON.stringify(next));
     };
@@ -22,44 +21,48 @@ const HolidayRegistryModal = ({ isOpen, onClose, holidays, setHolidays }) => {
     };
 
     return (
-        <div className="modal-overlay z-[200]">
-            <div className="modal-content w-[400px]">
-                <button className="close-btn" onClick={onClose}><X size={18} /></button>
-                <h3 className="italic font-black text-xl uppercase mb-4">Company Holiday Registry</h3>
-                <p className="text-[10px] font-bold text-slate-500 uppercase mb-8 leading-relaxed">
-                    Registered dates will be excluded from absence tracking for all personnel.
-                </p>
-                
-                <div className="space-y-4 mb-8 max-h-[200px] overflow-y-auto">
-                    {holidays.length === 0 && <p className="text-[9px] text-slate-700 italic">No holidays registered.</p>}
-                    {holidays.map(h => (
-                        <div key={h} className="flex justify-between items-center p-3 bg-white/5 rounded-xl border border-white/5">
-                            <span className="text-[10px] font-black text-white">
-                                {new Date(h).toLocaleDateString('en-GB')}
-                            </span>
-                            <button 
-                                onClick={() => handleRemove(h)} 
-                                className="text-rose-500 hover:text-rose-400 font-black text-[9px] uppercase"
+        <Modal
+            open={isOpen}
+            onClose={onClose}
+            title="Company Holiday Registry"
+            subtitle="Dates added here are excluded from absence reporting"
+            size="sm"
+        >
+            <div className="space-y-4">
+                <div className="space-y-2 max-h-[220px] overflow-y-auto custom-scrollbar">
+                    {holidays.length === 0 ? (
+                        <p className="text-xs text-slate-400 text-center py-6">No custom holidays registered yet.</p>
+                    ) : (
+                        holidays.map((h) => (
+                            <div
+                                key={h}
+                                className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-white/10"
                             >
-                                Remove
-                            </button>
-                        </div>
-                    ))}
+                                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                                    <Calendar size={14} className="text-emerald-600 dark:text-emerald-400" />
+                                    {new Date(h).toLocaleDateString('en-GB')}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => handleRemove(h)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                                    title="Remove holiday"
+                                >
+                                    <Trash2 size={14} />
+                                </button>
+                            </div>
+                        ))
+                    )}
                 </div>
 
-                <form onSubmit={handleAdd} className="flex gap-2">
-                    <input 
-                        type="date" 
-                        name="date" 
-                        required 
-                        className="flex-1 bg-black/40 border border-white/10 p-3 rounded-xl text-white text-xs outline-none focus:border-emerald-500" 
-                    />
-                    <button className="px-6 py-3 bg-emerald-600 rounded-xl text-[10px] font-black uppercase text-white hover:bg-emerald-500 transition-all">
-                        Add Holiday
-                    </button>
+                <form onSubmit={handleAdd} className="flex gap-2 pt-2 border-t border-slate-100 dark:border-white/10">
+                    <input type="date" name="date" required className="proto-input flex-1" />
+                    <Button type="submit" variant="success">
+                        Add
+                    </Button>
                 </form>
             </div>
-        </div>
+        </Modal>
     );
 };
 
