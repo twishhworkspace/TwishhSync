@@ -18,6 +18,7 @@ import {
     ChevronLeft,
     ChevronRight,
     X,
+    RefreshCw,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
@@ -36,7 +37,9 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
     const [loading, setLoading] = useState(true);
     const [localSearch, setLocalSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('ALL');
+    const [todayFilter, setTodayFilter] = useState('ALL');
     const [deptFilter, setDeptFilter] = useState('ALL');
+    const [refreshing, setRefreshing] = useState(false);
     const [sortField, setSortField] = useState('name'); // name | sector | status
     const [sortDir, setSortDir] = useState('asc');
     const [page, setPage] = useState(1);
@@ -66,26 +69,35 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
         }
     }, [editEmployee]);
 
-    const fetchData = useCallback(async () => {
+    const fetchData = useCallback(async (manual = false) => {
         if (!isAdmin) return;
+        if (manual) setRefreshing(true);
         try {
             const [empRes, secRes] = await Promise.all([
                 axios.get('admin/employees'),
                 axios.get('admin/sectors'),
             ]);
-            setEmployees(Array.isArray(empRes.data) ? empRes.data : []);
+            const empList = Array.isArray(empRes.data) ? empRes.data : [];
+            setEmployees(empList);
             setSectors(Array.isArray(secRes.data) ? secRes.data : []);
+            if (manual) {
+                showToast(`Live status refreshed for ${empList.length} employees.`, 'success');
+            }
         } catch (err) {
             console.error('Personnel fetch error:', err);
             showToast(err.response?.data?.error || 'Unable to load employees.', 'error');
         } finally {
             setLoading(false);
+            setRefreshing(false);
         }
     }, [isAdmin, showToast]);
 
     useEffect(() => {
         fetchData();
-    }, [fetchData]);
+        if (!isAdmin) return undefined;
+        const interval = setInterval(() => fetchData(false), 30000);
+        return () => clearInterval(interval);
+    }, [fetchData, isAdmin]);
 
     const handleAddEmployee = async (e) => {
         e.preventDefault();
@@ -194,6 +206,7 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
             if (statusFilter === 'ACTIVE' && emp.isActive === false) return false;
             if (statusFilter === 'INACTIVE' && emp.isActive !== false) return false;
             if (statusFilter === 'UNBOUND' && emp.deviceBound) return false;
+            if (todayFilter !== 'ALL' && emp.todayStatus !== todayFilter) return false;
             if (deptFilter !== 'ALL') {
                 if (deptFilter === 'UNASSIGNED') {
                     if (emp.sectorId) return false;
@@ -205,14 +218,15 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
         });
 
         return [...base].sort((a, b) => {
+            const statusKey = (emp) => `${emp.todayStatus || 'ABSENT'}-${emp.isActive === false ? 'z' : 'a'}`;
             let av = '';
             let bv = '';
             if (sortField === 'sector') {
                 av = (a.sector?.name || 'zzz').toLowerCase();
                 bv = (b.sector?.name || 'zzz').toLowerCase();
             } else if (sortField === 'status') {
-                av = a.isActive === false ? 'inactive' : 'active';
-                bv = b.isActive === false ? 'inactive' : 'active';
+                av = statusKey(a);
+                bv = statusKey(b);
             } else {
                 av = (a.name || '').toLowerCase();
                 bv = (b.name || '').toLowerCase();
@@ -221,7 +235,41 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
             if (av > bv) return sortDir === 'asc' ? 1 : -1;
             return 0;
         });
-    }, [employees, effectiveQuery, statusFilter, deptFilter, sortField, sortDir]);
+    }, [employees, effectiveQuery, statusFilter, todayFilter, deptFilter, sortField, sortDir]);
+
+    const renderTodayStatusBadge = (emp) => {
+        const s = emp.todayStatus || (emp.isActive === false ? 'INACTIVE' : 'ABSENT');
+        const map = {
+            PRESENT: { tone: 'success', label: 'Present' },
+            LATE: { tone: 'warning', label: 'Late' },
+            LEAVE: { tone: 'warning', label: 'On Leave' },
+            WEEKLY_OFF: { tone: 'brand', label: 'Weekly Off' },
+            HOLIDAY: { tone: 'success', label: 'Holiday' },
+            ABSENT: { tone: 'danger', label: 'Absent' },
+            INACTIVE: { tone: 'neutral', label: 'Inactive' },
+        };
+        const cfg = map[s] || map.ABSENT;
+        const inTime = emp.todayCheckIn
+            ? new Date(emp.todayCheckIn).toLocaleTimeString('en-IN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: true,
+                  timeZone: 'Asia/Kolkata',
+              })
+            : null;
+        return (
+            <div className="inline-flex items-center gap-1.5 flex-wrap">
+                <StatusBadge tone={cfg.tone} dot>
+                    {cfg.label}
+                </StatusBadge>
+                {inTime && (
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        {inTime}
+                    </span>
+                )}
+            </div>
+        );
+    };
 
     const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / pageSize));
     const currentPage = Math.min(page, totalPages);
@@ -229,7 +277,7 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
 
     useEffect(() => {
         setPage(1);
-    }, [effectiveQuery, statusFilter, deptFilter, pageSize]);
+    }, [effectiveQuery, statusFilter, todayFilter, deptFilter, pageSize]);
 
     if (!isAdmin) return <div className="p-16 text-center text-sm text-slate-500">Admin access required.</div>;
 
@@ -248,6 +296,13 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Live Sync
+                    </span>
+                    <Button variant="secondary" onClick={() => fetchData(true)} title="Refresh live status">
+                        <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} /> Refresh
+                    </Button>
                     <Button
                         variant="secondary"
                         onClick={() => {
@@ -287,6 +342,20 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
                             </button>
                         ))}
                     </div>
+
+                    <ModernSelect
+                        value={todayFilter}
+                        onChange={setTodayFilter}
+                        options={[
+                            { label: 'All Today Status', value: 'ALL' },
+                            { label: 'Present', value: 'PRESENT' },
+                            { label: 'Late', value: 'LATE' },
+                            { label: 'Absent', value: 'ABSENT' },
+                            { label: 'Weekly Off', value: 'WEEKLY_OFF' },
+                            { label: 'On Leave', value: 'LEAVE' },
+                            { label: 'Holiday', value: 'HOLIDAY' },
+                        ]}
+                    />
 
                     <ModernSelect
                         value={deptFilter}
@@ -354,6 +423,7 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
                                                 Department <ArrowUpDown size={12} />
                                             </button>
                                         </th>
+                                        <th className="py-3.5 px-4">Today&apos;s Status</th>
                                         <th className="py-3.5 px-4">Employee ID</th>
                                         <th className="py-3.5 px-4">
                                             <button
@@ -398,6 +468,9 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
                                                     <Briefcase size={13} className="text-slate-400" />
                                                     {emp.sector?.name || 'Unassigned'}
                                                 </span>
+                                            </td>
+                                            <td className="py-3.5 px-4">
+                                                {renderTodayStatusBadge(emp)}
                                             </td>
                                             <td className="py-3.5 px-4 font-mono text-xs text-slate-500 dark:text-slate-400">
                                                 ID-{emp.id.slice(-6).toUpperCase()}
@@ -579,6 +652,9 @@ const PersonnelView = ({ onNavigateToReport, globalSearch = '' }) => {
                                         <StatusBadge tone={emp.isActive === false ? 'neutral' : 'success'}>
                                             {emp.isActive === false ? 'Inactive' : 'Active'}
                                         </StatusBadge>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {renderTodayStatusBadge(emp)}
                                     </div>
                                     <div className="flex flex-wrap gap-2">
                                         <Button size="sm" variant="secondary" onClick={() => setQuickViewEmp(emp)}>

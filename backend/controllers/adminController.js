@@ -6,6 +6,7 @@ const {
   getAttendanceDayStart,
   getAttendanceDayEnd,
   getISTDate,
+  formatISTYMD,
   formatISTDisplayDate,
   formatISTTime
 } = require('../utils/timezone');
@@ -27,33 +28,107 @@ function getUserBestStatusMap(records) {
   return best;
 }
 
+const IST_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+async function resolveLiveStatusMap(companyId, employees) {
+  const now = new Date();
+  const todayStart = getAttendanceDayStart(now);
+  const todayEnd = getAttendanceDayEnd(now);
+  const todayYMD = formatISTYMD(todayStart);
+  const todayWeekday = IST_WEEKDAYS[getISTDate(todayStart).getUTCDay()].toLowerCase();
+
+  const scopeFilter = companyId ? { companyId } : {};
+
+  const [attendancesToday, holidays, approvedLeaves] = await Promise.all([
+    prisma.attendance.findMany({
+      where: { ...scopeFilter, checkIn: { gte: todayStart, lt: todayEnd } },
+      orderBy: { checkIn: 'asc' },
+      select: { userId: true, status: true, checkIn: true, checkOut: true, isAutoCheckout: true }
+    }),
+    prisma.companyNotice.findMany({
+      where: { ...scopeFilter, type: 'HOLIDAY', active: true, scheduledDate: { not: null } },
+      select: { companyId: true, scheduledDate: true }
+    }),
+    prisma.leaveRequest.findMany({
+      where: { ...scopeFilter, status: 'APPROVED', startDate: { lt: todayEnd }, endDate: { gte: todayStart } },
+      select: { userId: true }
+    })
+  ]);
+
+  const holidayCompanyIds = new Set();
+  holidays.forEach((h) => {
+    if (h.scheduledDate && formatISTYMD(h.scheduledDate) === todayYMD) {
+      holidayCompanyIds.add(h.companyId);
+    }
+  });
+
+  const leaveUserIds = new Set(approvedLeaves.map((l) => l.userId));
+  const bestLogByUser = {};
+  attendancesToday.forEach((log) => {
+    const prev = bestLogByUser[log.userId];
+    if (!prev || (log.status === 'PRESENT' && prev.status !== 'PRESENT')) {
+      bestLogByUser[log.userId] = log;
+    }
+  });
+
+  const statusMap = {};
+  employees.forEach((emp) => {
+    if (emp.isActive === false) {
+      statusMap[emp.id] = { status: 'INACTIVE', checkIn: null, checkOut: null };
+      return;
+    }
+    const log = bestLogByUser[emp.id];
+    if (log) {
+      statusMap[emp.id] = {
+        status: log.status,
+        checkIn: log.checkIn,
+        checkOut: log.isAutoCheckout ? null : log.checkOut
+      };
+      return;
+    }
+    if (leaveUserIds.has(emp.id)) {
+      statusMap[emp.id] = { status: 'LEAVE', checkIn: null, checkOut: null };
+      return;
+    }
+    if (emp.companyId && holidayCompanyIds.has(emp.companyId)) {
+      statusMap[emp.id] = { status: 'HOLIDAY', checkIn: null, checkOut: null };
+      return;
+    }
+    if ((emp.weeklyOff || 'Sunday').trim().toLowerCase() === todayWeekday) {
+      statusMap[emp.id] = { status: 'WEEKLY_OFF', checkIn: null, checkOut: null };
+      return;
+    }
+    statusMap[emp.id] = { status: 'ABSENT', checkIn: null, checkOut: null };
+  });
+
+  return statusMap;
+}
+
 const getAttendanceSummary = async (req, res) => {
   try {
     const companyId = resolveCompanyScope(req);
     const empWhere = companyId ? { role: 'EMPLOYEE', isActive: true, companyId } : { role: 'EMPLOYEE', isActive: true };
-    const totalEmployees = await prisma.user.count({ where: empWhere });
-
-    const todayStart = getAttendanceDayStart(new Date());
-    const attWhere = companyId ? { companyId, checkIn: { gte: todayStart } } : { checkIn: { gte: todayStart } };
-
-    const attendancesToday = await prisma.attendance.findMany({
-      where: attWhere,
-      select: { userId: true, status: true }
+    const activeEmployees = await prisma.user.findMany({
+      where: empWhere,
+      select: { id: true, companyId: true, weeklyOff: true, isActive: true }
     });
 
-    const userBestStatus = getUserBestStatusMap(attendancesToday);
-    const presentCount = Object.values(userBestStatus).filter((s) => s === 'PRESENT' || s === 'LATE').length;
-    const leaveCount = Object.values(userBestStatus).filter((s) => s === 'LEAVE').length;
-    const weeklyOffCount = Object.values(userBestStatus).filter((s) => s === 'WEEKLY_OFF' || s === 'HOLIDAY').length;
-    const actualLateCount = Object.values(userBestStatus).filter((s) => s === 'LATE').length;
+    const liveMap = await resolveLiveStatusMap(companyId, activeEmployees);
+    const statuses = Object.values(liveMap).map((v) => v.status);
 
-    const absentCount = Math.max(0, totalEmployees - presentCount - leaveCount - weeklyOffCount);
+    const totalEmployees = activeEmployees.length;
+    const presentCount = statuses.filter((s) => s === 'PRESENT' || s === 'LATE').length;
+    const leaveCount = statuses.filter((s) => s === 'LEAVE').length;
+    const weeklyOffCount = statuses.filter((s) => s === 'WEEKLY_OFF' || s === 'HOLIDAY').length;
+    const actualLateCount = statuses.filter((s) => s === 'LATE').length;
+    const absentCount = statuses.filter((s) => s === 'ABSENT').length;
 
     res.json({
       totalEmployees,
       presentToday: presentCount,
       onLeaveToday: leaveCount,
       lateToday: actualLateCount,
+      weeklyOffToday: weeklyOffCount,
       absentToday: absentCount,
       activeSectors: await prisma.sector.count({ where: companyId ? { companyId } : {} }),
       pendingRequests: await prisma.outLocationRequest.count({
@@ -508,9 +583,10 @@ const adjustAttendanceLog = async (req, res) => {
 
 const getEmployees = async (req, res) => {
   try {
-    const where = req.user.role === 'SUPER_ADMIN' && !req.user.companyId
+    const companyId = resolveCompanyScope(req);
+    const where = req.user.role === 'SUPER_ADMIN' && !companyId
       ? { role: 'EMPLOYEE' }
-      : { companyId: req.user.companyId, role: 'EMPLOYEE' };
+      : { companyId, role: 'EMPLOYEE' };
 
     const employees = await prisma.user.findMany({
       where,
@@ -523,16 +599,23 @@ const getEmployees = async (req, res) => {
         forgotCheckoutCount: true,
         sector: { select: { name: true } },
         sectorId: true,
+        companyId: true,
         weeklyOff: true,
         isActive: true,
         deviceId: true
       },
       orderBy: { name: 'asc' }
     });
+
+    const liveMap = await resolveLiveStatusMap(companyId, employees);
+
     res.json(
       employees.map(({ deviceId, ...rest }) => ({
         ...rest,
-        deviceBound: Boolean(deviceId)
+        deviceBound: Boolean(deviceId),
+        todayStatus: liveMap[rest.id]?.status || (rest.isActive === false ? 'INACTIVE' : 'ABSENT'),
+        todayCheckIn: liveMap[rest.id]?.checkIn || null,
+        todayCheckOut: liveMap[rest.id]?.checkOut || null
       }))
     );
   } catch (err) {
@@ -792,25 +875,18 @@ const getStatusEmployees = async (req, res) => {
   try {
     const totalEmployees = await prisma.user.findMany({
       where: { role: 'EMPLOYEE', isActive: true, ...(companyId ? { companyId } : {}) },
-      select: { id: true, name: true, sector: { select: { name: true } } }
+      select: { id: true, name: true, companyId: true, weeklyOff: true, isActive: true, sector: { select: { name: true } } }
     });
 
-    const todayStart = getAttendanceDayStart(new Date());
-    const attendancesToday = await prisma.attendance.findMany({
-      where: { ...(companyId ? { companyId } : {}), checkIn: { gte: todayStart } },
-      select: { userId: true, status: true }
-    });
-
-    const userBestStatus = getUserBestStatusMap(attendancesToday);
+    const liveMap = await resolveLiveStatusMap(companyId, totalEmployees);
 
     const filtered = totalEmployees.filter((emp) => {
-      const currentStatus = userBestStatus[emp.id];
+      const currentStatus = liveMap[emp.id]?.status;
       if (normalizedTarget === 'PRESENT') return currentStatus === 'PRESENT' || currentStatus === 'LATE';
       if (normalizedTarget === 'LATE') return currentStatus === 'LATE';
       if (normalizedTarget === 'LEAVE') return currentStatus === 'LEAVE';
-      if (normalizedTarget === 'ABSENT') {
-        return !currentStatus || currentStatus === 'ABSENT';
-      }
+      if (normalizedTarget === 'WEEKLY_OFF') return currentStatus === 'WEEKLY_OFF' || currentStatus === 'HOLIDAY';
+      if (normalizedTarget === 'ABSENT') return currentStatus === 'ABSENT';
       return false;
     });
 
@@ -818,7 +894,8 @@ const getStatusEmployees = async (req, res) => {
       filtered.map((f) => ({
         id: f.id,
         name: f.name,
-        sector: f.sector?.name || 'N/A'
+        sector: f.sector?.name || 'N/A',
+        todayStatus: liveMap[f.id]?.status || 'ABSENT'
       }))
     );
   } catch (err) {
