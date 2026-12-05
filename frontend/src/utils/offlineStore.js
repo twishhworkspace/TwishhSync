@@ -4,6 +4,15 @@ const DB_NAME = 'TwishhSync_Offline_DB';
 const STORE_NAME = 'pending_punches';
 const DEVICE_STORE = 'device_meta';
 
+export const OFFLINE_QUEUE_EVENT = 'twishh-offline-queue-updated';
+export const OPEN_OFFLINE_DRAWER_EVENT = 'twishh-open-offline-drawer';
+
+function notifyQueueChange() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_EVENT));
+  }
+}
+
 const dbPromise = openDB(DB_NAME, 2, {
   upgrade(db) {
     if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -18,10 +27,16 @@ const dbPromise = openDB(DB_NAME, 2, {
 export const offlineStore = {
   async savePendingPunch(punchData) {
     const db = await dbPromise;
-    return db.put(STORE_NAME, {
+    const id = await db.put(STORE_NAME, {
       ...punchData,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      status: 'pending',
+      attempts: 0,
+      lastError: null,
+      lastAttemptAt: null,
     });
+    notifyQueueChange();
+    return id;
   },
 
   async getPendingPunches() {
@@ -29,14 +44,26 @@ export const offlineStore = {
     return db.getAll(STORE_NAME);
   },
 
+  async updatePendingPunchStatus(id, patch) {
+    const db = await dbPromise;
+    const existing = await db.get(STORE_NAME, id);
+    if (!existing) return null;
+    const updated = { ...existing, ...patch };
+    await db.put(STORE_NAME, updated);
+    notifyQueueChange();
+    return updated;
+  },
+
   async deletePendingPunch(id) {
     const db = await dbPromise;
-    return db.delete(STORE_NAME, id);
+    await db.delete(STORE_NAME, id);
+    notifyQueueChange();
   },
 
   async clearQueue() {
     const db = await dbPromise;
-    return db.clear(STORE_NAME);
+    await db.clear(STORE_NAME);
+    notifyQueueChange();
   },
 
   async getDeviceId() {

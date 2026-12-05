@@ -27,6 +27,17 @@ const { getAllLeaveRequests, processLeaveRequest } = require('../controllers/lea
 const { getAllRegularizations, processRegularization } = require('../controllers/regularizationController');
 const { adminActionLimiter } = require('../middleware/rateLimiters');
 const { authenticateToken, authorizeRoles } = require('../middleware/auth');
+const {
+  validate,
+  addEmployeeSchema,
+  updateEmployeeSchema,
+  bulkImportEmployeesSchema,
+  adjustAttendanceLogSchema,
+  createOfficeSchema,
+  updateOfficeSchema,
+  createNoticeSchema,
+  processDecisionSchema
+} = require('../utils/validators');
 
 const { getNotices, createNotice, deleteNotice } = require('../controllers/noticeController');
 
@@ -37,12 +48,12 @@ router.use(adminActionLimiter);
 
 router.get('/summary', getAttendanceSummary);
 router.get('/logs', getAllAttendance);
-router.post('/logs/manual', adjustAttendanceLog);
-router.put('/logs/:id', adjustAttendanceLog);
-router.post('/employees', addEmployee);
-router.post('/employees/bulk', bulkImportEmployees);
+router.post('/logs/manual', validate(adjustAttendanceLogSchema), adjustAttendanceLog);
+router.put('/logs/:id', validate(adjustAttendanceLogSchema), adjustAttendanceLog);
+router.post('/employees', validate(addEmployeeSchema), addEmployee);
+router.post('/employees/bulk', validate(bulkImportEmployeesSchema), bulkImportEmployees);
 router.get('/employees', getEmployees);
-router.put('/employees/:id', updateEmployee);
+router.put('/employees/:id', validate(updateEmployeeSchema), updateEmployee);
 router.delete('/employees/:id', deleteEmployee);
 router.post('/employees/:id/reset-password', resetEmployeePassword);
 router.post('/employees/:id/reset-device', resetEmployeeDevice);
@@ -52,16 +63,16 @@ router.get('/analytics', getAnalytics);
 router.get('/status-employees/:status', getStatusEmployees);
 router.get('/reports/attendance', downloadAttendanceReport);
 router.get('/requests/out-location', getPendingRequests);
-router.post('/requests/out-location/:id/process', processRequest);
+router.post('/requests/out-location/:id/process', validate(processDecisionSchema), processRequest);
 router.get('/requests/leave', getAllLeaveRequests);
-router.post('/requests/leave/:id/process', processLeaveRequest);
+router.post('/requests/leave/:id/process', validate(processDecisionSchema), processLeaveRequest);
 router.get('/requests/regularization', getAllRegularizations);
-router.post('/requests/regularization/:id/process', processRegularization);
+router.post('/requests/regularization/:id/process', validate(processDecisionSchema), processRegularization);
 router.use('/sectors', require('./sectors'));
 
 router.get('/offices', getOffices);
-router.post('/offices', addOffice);
-router.put('/offices/:id', updateOffice);
+router.post('/offices', validate(createOfficeSchema), addOffice);
+router.put('/offices/:id', validate(updateOfficeSchema), updateOffice);
 router.delete('/offices/:id', deleteOffice);
 
 router.put('/company', updateCompany);
@@ -73,7 +84,7 @@ router.get('/spatial-density', getSpatialDensity);
 
 // Notice & Holiday Management
 router.get('/notices', getNotices);
-router.post('/notices', createNotice);
+router.post('/notices', validate(createNoticeSchema), createNotice);
 router.delete('/notices/:id', deleteNotice);
 
 module.exports = router;

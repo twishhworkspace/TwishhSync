@@ -37,6 +37,7 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
     const [editModal, setEditModal] = useState(null);
     const [savingLog, setSavingLog] = useState(false);
+    const [exportingType, setExportingType] = useState(null);
 
     const months = [
         'January',
@@ -280,36 +281,46 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
         }
     };
 
-    const handleExcelExport = () => {
-        exportToExcel({
-            selectedUser,
-            employees,
-            logs,
-            range,
-            customDates,
-            selectedMonth,
-            selectedYear,
-            holidays,
-            notices,
-            resolveLoc,
-            offices,
-            showToast,
-        });
+    const handleExcelExport = async () => {
+        setExportingType('excel');
+        try {
+            await exportToExcel({
+                selectedUser,
+                employees,
+                logs,
+                range,
+                customDates,
+                selectedMonth,
+                selectedYear,
+                holidays,
+                notices,
+                resolveLoc,
+                offices,
+                showToast,
+            });
+        } finally {
+            setExportingType(null);
+        }
     };
 
-    const handlePDFExport = () => {
-        exportToPDF({
-            selectedUser,
-            employees,
-            logs,
-            range,
-            customDates,
-            selectedMonth,
-            selectedYear,
-            holidays,
-            notices,
-            showToast,
-        });
+    const handlePDFExport = async () => {
+        setExportingType('pdf');
+        try {
+            await exportToPDF({
+                selectedUser,
+                employees,
+                logs,
+                range,
+                customDates,
+                selectedMonth,
+                selectedYear,
+                holidays,
+                notices,
+                showToast,
+            });
+        } finally {
+            setExportingType(null);
+        }
     };
 
     return (
@@ -328,10 +339,10 @@ const ReportsView = ({ selectedUser, setSelectedUser, range, setRange, customDat
                     <Button variant="secondary" size="sm" onClick={() => setShowHolidayModal(true)}>
                         <Calendar size={14} /> Holidays
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={handleExcelExport}>
+                    <Button variant="secondary" size="sm" loading={exportingType === 'excel'} onClick={handleExcelExport}>
                         <FileSpreadsheet size={14} className="text-emerald-600 dark:text-emerald-400" /> Excel
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={handlePDFExport}>
+                    <Button variant="secondary" size="sm" loading={exportingType === 'pdf'} onClick={handlePDFExport}>
                         <FileText size={14} className="text-rose-600 dark:text-rose-400" /> PDF
                     </Button>
                     <Button

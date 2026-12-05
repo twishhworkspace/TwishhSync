@@ -184,7 +184,22 @@ const getStatus = async (req, res) => {
       });
     }
 
-    res.json(attendance || { message: 'Not checked in' });
+    let shiftWindow = { startTime: '09:00', endTime: '18:00' };
+    if (req.user.companyId) {
+      const primaryOffice = await prisma.office.findFirst({
+        where: { companyId: req.user.companyId },
+        orderBy: { createdAt: 'asc' },
+        select: { startTime: true, endTime: true }
+      });
+      if (primaryOffice) {
+        shiftWindow = {
+          startTime: primaryOffice.startTime || '09:00',
+          endTime: primaryOffice.endTime || '18:00'
+        };
+      }
+    }
+
+    res.json(attendance ? { ...attendance, shiftWindow } : { message: 'Not checked in', shiftWindow });
   } catch (err) {
     res.status(500).json({ error: 'Internal Server Error' });
   }

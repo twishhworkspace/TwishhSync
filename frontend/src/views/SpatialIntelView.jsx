@@ -16,10 +16,12 @@ const markerIcon = new L.DivIcon({
     iconAnchor: [7, 7],
 });
 
-const MapEventsHandler = ({ onClick, center }) => {
+const MapEventsHandler = ({ onClick, center, interactive = true }) => {
     const map = useMapEvents({
         click(e) {
-            onClick(e.latlng);
+            if (interactive && onClick) {
+                onClick(e.latlng);
+            }
         },
     });
 
@@ -95,15 +97,23 @@ const SpatialIntelView = () => {
     const [coordsInput, setCoordsInput] = useState('');
     const [radiusInput, setRadiusInput] = useState(100);
 
+    // Interactive main-map geofence picker state
+    const [mapPickerOpen, setMapPickerOpen] = useState(false);
+    const [adjustingOffice, setAdjustingOffice] = useState(null);
+    const [pickerCoords, setPickerCoords] = useState(null);
+    const [pickerRadius, setPickerRadius] = useState(100);
+    const [savingMapGeofence, setSavingMapGeofence] = useState(false);
+    const [mapDraft, setMapDraft] = useState(null);
+
     useEffect(() => {
         if (showModal && editingOffice) {
             setCoordsInput(editingOffice.location || '');
             setRadiusInput(editingOffice.radius || 100);
         } else if (showModal) {
-            setCoordsInput('');
-            setRadiusInput(100);
+            setCoordsInput(mapDraft?.coords || '');
+            setRadiusInput(mapDraft?.radius || 100);
         }
-    }, [showModal, editingOffice]);
+    }, [showModal, editingOffice, mapDraft]);
 
     const defaultCenter = useMemo(() => {
         if (offices.length > 0 && offices[0].location) {
@@ -189,6 +199,45 @@ const SpatialIntelView = () => {
         }
     };
 
+    const startMapAdjustOffice = (office) => {
+        const parts = (office.location || '').split(',').map(Number);
+        const coords =
+            parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) ? parts : defaultCenter;
+        setAdjustingOffice(office);
+        setPickerCoords(coords);
+        setPickerRadius(office.radius || 100);
+        setMapPickerOpen(true);
+        setActiveMenu(null);
+    };
+
+    const handleSaveMainMapGeofence = async () => {
+        if (!pickerCoords) return;
+        const coordStr = `${Number(pickerCoords[0]).toFixed(6)}, ${Number(pickerCoords[1]).toFixed(6)}`;
+        if (adjustingOffice) {
+            setSavingMapGeofence(true);
+            try {
+                await axios.put(`admin/offices/${adjustingOffice.id}`, {
+                    location: coordStr,
+                    radius: Number(pickerRadius) || 100,
+                });
+                showToast(`Updated ${adjustingOffice.name} geofence (${pickerRadius}m).`, 'success');
+                setMapPickerOpen(false);
+                setAdjustingOffice(null);
+                setPickerCoords(null);
+                fetchData();
+            } catch (err) {
+                showToast(err.response?.data?.error || 'Failed to update geofence.', 'error');
+            } finally {
+                setSavingMapGeofence(false);
+            }
+        } else {
+            setMapDraft({ coords: coordStr, radius: Number(pickerRadius) || 100 });
+            setEditingOffice(null);
+            setMapPickerOpen(false);
+            setShowModal(true);
+        }
+    };
+
     return (
         <div className="max-w-7xl mx-auto flex flex-col gap-6">
             {/* Header */}
@@ -220,7 +269,25 @@ const SpatialIntelView = () => {
                         ))}
                     </div>
                     <Button
+                        variant={mapPickerOpen ? 'primary' : 'secondary'}
                         onClick={() => {
+                            if (mapPickerOpen) {
+                                setMapPickerOpen(false);
+                                setAdjustingOffice(null);
+                                setPickerCoords(null);
+                            } else {
+                                setAdjustingOffice(null);
+                                setPickerCoords(defaultCenter);
+                                setPickerRadius(100);
+                                setMapPickerOpen(true);
+                            }
+                        }}
+                    >
+                        <Crosshair size={15} /> {mapPickerOpen ? 'Exit Map Picker' : 'Pick on Map'}
+                    </Button>
+                    <Button
+                        onClick={() => {
+                            setMapDraft(null);
                             setEditingOffice(null);
                             setShowModal(true);
                         }}
@@ -241,17 +308,30 @@ const SpatialIntelView = () => {
                         <MapContainer
                             center={defaultCenter}
                             zoom={offices.length > 0 ? 11 : 4}
-                            className={isDark ? 'twishh-dark-map' : 'twishh-light-map'}
+                            className={`${isDark ? 'twishh-dark-map' : 'twishh-light-map'} ${
+                                mapPickerOpen ? '!cursor-crosshair' : ''
+                            }`}
                             style={{ height: '100%', width: '100%' }}
                         >
                             <TileLayer
                                 url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
                                 attribution="&copy; OpenStreetMap contributors"
                             />
+                            <MapEventsHandler
+                                interactive={mapPickerOpen}
+                                onClick={(latlng) => {
+                                    setPickerCoords([
+                                        Number(latlng.lat.toFixed(6)),
+                                        Number(latlng.lng.toFixed(6)),
+                                    ]);
+                                }}
+                                center={mapPickerOpen ? pickerCoords : null}
+                            />
                             <HeatmapLayer points={data} />
 
                             {offices.map((office) => {
                                 if (!office.location || !office.location.includes(',')) return null;
+                                if (adjustingOffice && adjustingOffice.id === office.id) return null;
                                 const [lat, lng] = office.location.split(',').map(Number);
                                 return (
                                     <Circle
@@ -268,7 +348,86 @@ const SpatialIntelView = () => {
                                     />
                                 );
                             })}
+
+                            {mapPickerOpen && pickerCoords && (
+                                <>
+                                    <Marker
+                                        position={pickerCoords}
+                                        icon={markerIcon}
+                                        draggable
+                                        eventHandlers={{
+                                            dragend: (e) => {
+                                                const pos = e.target.getLatLng();
+                                                setPickerCoords([
+                                                    Number(pos.lat.toFixed(6)),
+                                                    Number(pos.lng.toFixed(6)),
+                                                ]);
+                                            },
+                                        }}
+                                    />
+                                    <Circle
+                                        center={pickerCoords}
+                                        radius={pickerRadius}
+                                        pathOptions={{
+                                            color: '#10b981',
+                                            fillColor: '#10b981',
+                                            fillOpacity: 0.2,
+                                            weight: 2,
+                                            dashArray: '4, 6',
+                                        }}
+                                    />
+                                </>
+                            )}
                         </MapContainer>
+                    )}
+
+                    {/* Interactive Map Picker Controls Overlay */}
+                    {mapPickerOpen && pickerCoords && (
+                        <div className="absolute top-3 right-3 z-[950] w-[calc(100%-1.5rem)] sm:w-80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-emerald-300 dark:border-emerald-500/40 rounded-2xl p-3.5 shadow-xl space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                    <Crosshair size={14} className="text-emerald-600 dark:text-emerald-400" />
+                                    {adjustingOffice ? `Adjusting: ${adjustingOffice.name}` : 'Drop or Drag Geofence Pin'}
+                                </span>
+                                <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                    {pickerRadius}m
+                                </span>
+                            </div>
+                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                {pickerCoords[0]}, {pickerCoords[1]} (click map or drag pin)
+                            </p>
+                            <input
+                                type="range"
+                                min="25"
+                                max="1000"
+                                step="25"
+                                value={pickerRadius}
+                                onChange={(e) => setPickerRadius(Number(e.target.value))}
+                                aria-label="Geofence radius in meters"
+                                className="w-full accent-emerald-600 cursor-pointer"
+                            />
+                            <div className="flex items-center gap-2 pt-0.5">
+                                <Button
+                                    size="sm"
+                                    className="flex-1"
+                                    loading={savingMapGeofence}
+                                    onClick={handleSaveMainMapGeofence}
+                                >
+                                    {adjustingOffice ? 'Save Geofence' : 'Create Office Here'}
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => {
+                                        setMapPickerOpen(false);
+                                        setAdjustingOffice(null);
+                                        setPickerCoords(null);
+                                    }}
+                                >
+                                    Cancel
+                                </Button>
+                            </div>
+                        </div>
                     )}
 
                     {/* Map Legend Overlay */}
@@ -403,6 +562,13 @@ const SpatialIntelView = () => {
                                                         <div className="absolute right-5 top-11 w-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl shadow-xl z-50 py-1.5 text-left">
                                                             <button
                                                                 type="button"
+                                                                onClick={() => startMapAdjustOffice(o)}
+                                                                className="w-full px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center gap-2 cursor-pointer"
+                                                            >
+                                                                <Crosshair size={14} className="text-emerald-500" /> Adjust on Map
+                                                            </button>
+                                                            <button
+                                                                type="button"
                                                                 onClick={() => {
                                                                     setEditingOffice(o);
                                                                     setShowModal(true);
@@ -458,7 +624,14 @@ const SpatialIntelView = () => {
                                         <span className="text-xs font-mono text-slate-500">
                                             Shift: {o.startTime || '--:--'} – {o.endTime || '--:--'}
                                         </span>
-                                        <div className="flex gap-2">
+                                        <div className="flex flex-wrap gap-2">
+                                            <Button
+                                                size="sm"
+                                                variant="secondary"
+                                                onClick={() => startMapAdjustOffice(o)}
+                                            >
+                                                Map Pin
+                                            </Button>
                                             <Button
                                                 size="sm"
                                                 variant="secondary"
@@ -604,7 +777,7 @@ const SpatialIntelView = () => {
                         </div>
                     </div>
 
-                    <div className="h-48 rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 relative z-0">
+                    <div className="h-52 rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 relative z-0">
                         <MapContainer
                             center={parsedCoords || defaultCenter}
                             zoom={parsedCoords ? 15 : 12}
@@ -623,7 +796,17 @@ const SpatialIntelView = () => {
                             />
                             {parsedCoords && (
                                 <>
-                                    <Marker position={parsedCoords} icon={markerIcon} />
+                                    <Marker
+                                        position={parsedCoords}
+                                        icon={markerIcon}
+                                        draggable
+                                        eventHandlers={{
+                                            dragend: (e) => {
+                                                const pos = e.target.getLatLng();
+                                                setCoordsInput(`${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}`);
+                                            },
+                                        }}
+                                    />
                                     <Circle
                                         center={parsedCoords}
                                         radius={radiusInput || 100}
@@ -639,7 +822,7 @@ const SpatialIntelView = () => {
                             )}
                         </MapContainer>
                         <div className="absolute bottom-2 right-2 bg-white/90 dark:bg-slate-900/90 backdrop-blur px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-600 dark:text-slate-300 shadow pointer-events-none z-[1000]">
-                            Click map to set pin
+                            Click map or drag pin
                         </div>
                     </div>
 

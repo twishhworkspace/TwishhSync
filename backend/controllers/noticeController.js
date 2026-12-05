@@ -26,14 +26,19 @@ const getRecentNotices = async (req, res) => {
     }
     const twoDaysAgo = new Date();
     twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
 
     const notices = await prisma.companyNotice.findMany({
       where: {
         companyId: req.user.companyId,
         active: true,
-        createdAt: { gte: twoDaysAgo }
+        OR: [
+          { createdAt: { gte: twoDaysAgo } },
+          { type: 'HOLIDAY', scheduledDate: { gte: todayStart } }
+        ]
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ scheduledDate: 'asc' }, { createdAt: 'desc' }],
       take: 50
     });
     res.json(notices);

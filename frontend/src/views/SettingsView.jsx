@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import axios from '../api/axios';
-import { Fingerprint, ShieldCheck, Building2, UserCog, Laptop, CheckCircle2 } from 'lucide-react';
+import { Fingerprint, ShieldCheck, Building2, UserCog, Laptop, CheckCircle2, BellRing } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { startRegistration } from '@simplewebauthn/browser';
 import { Button, Card, StatusBadge, ConfirmDialog } from '../components/ui';
+import {
+    getShiftRemindersEnabled,
+    setShiftRemindersEnabled,
+    dispatchShiftBrowserNotification,
+} from '../hooks/useShiftReminders';
 
 const SettingsView = () => {
     const { user, refreshUser } = useAuth();
@@ -15,6 +20,10 @@ const SettingsView = () => {
     const [registeringPasskey, setRegisteringPasskey] = useState(false);
     const [clearingPasskey, setClearingPasskey] = useState(false);
     const [confirmClearPasskeys, setConfirmClearPasskeys] = useState(false);
+    const [remindersEnabled, setRemindersEnabled] = useState(() => getShiftRemindersEnabled());
+    const [notifPermission, setNotifPermission] = useState(() =>
+        typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+    );
 
     const isAdmin = user?.role === 'ADMIN' || user?.role === 'COMPANY_ADMIN' || user?.role === 'SUPER_ADMIN';
     const hasPasskey = user?.authenticators && user.authenticators.length > 0;
@@ -232,6 +241,103 @@ const SettingsView = () => {
                     </div>
                 </div>
             </Card>
+
+            {/* Shift Check-In / Check-Out Browser Reminders (Employees) */}
+            {!isAdmin && (
+                <Card>
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                                <BellRing size={20} />
+                            </div>
+                            <div>
+                                <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+                                    Shift Check-In / Check-Out Reminders
+                                </h3>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Receive a browser notification 10 minutes before shift end if still checked in
+                                </p>
+                            </div>
+                        </div>
+
+                        <StatusBadge
+                            tone={
+                                notifPermission === 'unsupported' || notifPermission === 'denied'
+                                    ? 'danger'
+                                    : remindersEnabled && notifPermission === 'granted'
+                                    ? 'success'
+                                    : 'neutral'
+                            }
+                            dot
+                        >
+                            {notifPermission === 'unsupported'
+                                ? 'NOT SUPPORTED'
+                                : notifPermission === 'denied'
+                                ? 'PERMISSION BLOCKED'
+                                : remindersEnabled && notifPermission === 'granted'
+                                ? 'REMINDERS ACTIVE'
+                                : 'DISABLED'}
+                        </StatusBadge>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-lg">
+                            Optional PWA alert to help prevent missed check-out strikes and remind you when your shift window begins.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <Button
+                                size="sm"
+                                variant={remindersEnabled ? 'secondary' : 'primary'}
+                                disabled={notifPermission === 'unsupported'}
+                                onClick={async () => {
+                                    if (remindersEnabled) {
+                                        setShiftRemindersEnabled(false);
+                                        setRemindersEnabled(false);
+                                        showToast('Shift reminders turned off.', 'info');
+                                        return;
+                                    }
+                                    if (typeof Notification === 'undefined') {
+                                        showToast('Notifications are unavailable in this browser.', 'error');
+                                        return;
+                                    }
+                                    let perm = Notification.permission;
+                                    if (perm === 'default') {
+                                        perm = await Notification.requestPermission();
+                                    }
+                                    setNotifPermission(perm);
+                                    if (perm === 'granted') {
+                                        setShiftRemindersEnabled(true);
+                                        setRemindersEnabled(true);
+                                        showToast('Shift check-in/out reminders enabled.', 'success');
+                                    } else {
+                                        showToast('Allow notifications in your browser settings to enable reminders.', 'warning');
+                                    }
+                                }}
+                            >
+                                {remindersEnabled ? 'Turn Off' : 'Enable Reminders'}
+                            </Button>
+
+                            {remindersEnabled && notifPermission === 'granted' && (
+                                <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={async () => {
+                                        const res = await dispatchShiftBrowserNotification({
+                                            title: 'TwishhSync Shift Reminder Test',
+                                            body: 'Alerts are configured! You will be notified 10 min before shift end if not checked out.',
+                                            tag: 'twishh-reminder-test',
+                                        });
+                                        if (res.ok) showToast('Test notification sent.', 'success');
+                                        else showToast('Could not display browser notification.', 'warning');
+                                    }}
+                                >
+                                    Test Alert
+                                </Button>
+                            )}
+                        </div>
+                    </div>
+                </Card>
+            )}
 
             {/* Device & Multi-Device Policy Card */}
             <Card>

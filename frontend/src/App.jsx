@@ -27,6 +27,7 @@ import ToastContainer from './components/Toast';
 import AxiosInterceptor from './components/AxiosInterceptor';
 import GlobalBugReport from './components/GlobalBugReport';
 import { useOfflineSync } from './hooks/useOfflineSync';
+import { useShiftReminders } from './hooks/useShiftReminders';
 
 const ViewLoader = () => (
     <div className="w-full h-full min-h-[300px] flex items-center justify-center">
@@ -56,6 +57,7 @@ const AppContent = () => {
     const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
 
     useOfflineSync();
+    useShiftReminders(user);
 
     const refreshPendingCount = useCallback(async () => {
         if (!user || (user.role !== 'ADMIN' && user.role !== 'COMPANY_ADMIN')) return;

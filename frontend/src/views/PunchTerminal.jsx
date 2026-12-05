@@ -10,7 +10,6 @@ import {
     AlertCircle,
     WifiOff,
     RefreshCw,
-    Trash2,
     Clock,
     CheckCircle2,
     AlertTriangle,
@@ -19,8 +18,8 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import RadarSystem from '../components/RadarSystem';
 import Skeleton from '../components/Skeleton';
-import { offlineStore } from '../utils/offlineStore';
-import { Button, Card, StatusBadge, Modal, ConfirmDialog } from '../components/ui';
+import { offlineStore, OFFLINE_QUEUE_EVENT, OPEN_OFFLINE_DRAWER_EVENT } from '../utils/offlineStore';
+import { Button, Card, StatusBadge, Modal } from '../components/ui';
 
 const getLocationWithFallback = () =>
     new Promise((resolve, reject) => {
@@ -84,12 +83,9 @@ const PunchTerminal = () => {
     const [notices, setNotices] = useState([]);
     const [lastAutoCheckout, setLastAutoCheckout] = useState(null);
     const [showReasonModal, setShowReasonModal] = useState(false);
-    const [pendingConfirm, setPendingConfirm] = useState(null);
     const [nowMs, setNowMs] = useState(Date.now());
 
     const [pendingPunches, setPendingPunches] = useState([]);
-    const [showSyncDrawer, setShowSyncDrawer] = useState(false);
-    const [syncingOffline, setSyncingOffline] = useState(false);
 
     useEffect(() => {
         const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -135,54 +131,6 @@ const PunchTerminal = () => {
         }
     }, [showToast]);
 
-    const handleManualSync = async () => {
-        if (!navigator.onLine) {
-            showToast('Cannot sync while offline.', 'error');
-            return;
-        }
-        setSyncingOffline(true);
-        try {
-            const queue = await offlineStore.getPendingPunches();
-            for (const item of queue) {
-                try {
-                    const endpoint =
-                        item.type === 'check-in'
-                            ? 'attendance/check-in'
-                            : item.type === 'check-out'
-                            ? 'attendance/check-out'
-                            : 'out-location/submit';
-                    await axios.post(endpoint, { ...item.payload, offlineTimestamp: item.timestamp });
-                    await offlineStore.deletePendingPunch(item.id);
-                } catch (err) {
-                    const st = err.response?.status;
-                    if (st >= 400 && st < 500 && st !== 401 && st !== 429) {
-                        await offlineStore.deletePendingPunch(item.id);
-                        continue;
-                    }
-                    throw err;
-                }
-            }
-            await fetchPendingPunches();
-            await fetchS();
-            showToast('Offline queue synchronized.', 'success');
-        } catch (err) {
-            showToast(err.response?.data?.error || 'Manual sync failed.', 'error');
-        } finally {
-            setSyncingOffline(false);
-        }
-    };
-
-    const handleClearQueue = async () => {
-        try {
-            await offlineStore.clearQueue();
-            await fetchPendingPunches();
-            setPendingConfirm(null);
-            showToast('Offline queue cleared.', 'success');
-        } catch {
-            showToast('Failed to clear queue.', 'error');
-        }
-    };
-
     const fetchNotices = useCallback(async () => {
         try {
             const r = await axios.get('attendance/notices');
@@ -214,6 +162,12 @@ const PunchTerminal = () => {
         fetchS();
         fetchNotices();
         fetchPendingPunches();
+        const onQueueUpdate = () => {
+            fetchPendingPunches();
+            fetchS();
+        };
+        window.addEventListener(OFFLINE_QUEUE_EVENT, onQueueUpdate);
+        return () => window.removeEventListener(OFFLINE_QUEUE_EVENT, onQueueUpdate);
     }, [fetchS, fetchNotices]);
 
     const handleReasonSubmit = async (e) => {
@@ -319,7 +273,11 @@ const PunchTerminal = () => {
                         <span>Offline Mode — Punches are saved locally and auto-sync when reconnected.</span>
                     </div>
                     {pendingPunches.length > 0 && (
-                        <Button size="sm" variant="secondary" onClick={() => setShowSyncDrawer(true)}>
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => window.dispatchEvent(new CustomEvent(OPEN_OFFLINE_DRAWER_EVENT))}
+                        >
                             View Queue ({pendingPunches.length})
                         </Button>
                     )}
@@ -540,7 +498,7 @@ const PunchTerminal = () => {
                                 <Button
                                     variant="secondary"
                                     size="sm"
-                                    onClick={() => setShowSyncDrawer(true)}
+                                    onClick={() => window.dispatchEvent(new CustomEvent(OPEN_OFFLINE_DRAWER_EVENT))}
                                     className="border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300"
                                 >
                                     <WifiOff size={14} /> Queue ({pendingPunches.length})
@@ -736,100 +694,6 @@ const PunchTerminal = () => {
                     </Button>
                 </form>
             </Modal>
-
-            {/* Offline Sync Queue Modal */}
-            <Modal
-                open={showSyncDrawer}
-                onClose={() => setShowSyncDrawer(false)}
-                title="Offline Sync Queue"
-                subtitle="Punches recorded offline waiting to sync"
-                size="sm"
-                footer={
-                    <>
-                        <Button
-                            variant="danger-soft"
-                            size="sm"
-                            disabled={pendingPunches.length === 0}
-                            onClick={() => setPendingConfirm({ type: 'clear-all' })}
-                        >
-                            <Trash2 size={14} /> Clear
-                        </Button>
-                        <Button
-                            size="sm"
-                            loading={syncingOffline}
-                            disabled={pendingPunches.length === 0}
-                            onClick={handleManualSync}
-                        >
-                            <RefreshCw size={14} /> Sync Now
-                        </Button>
-                    </>
-                }
-            >
-                <div className="space-y-3">
-                    {pendingPunches.length === 0 ? (
-                        <p className="text-center text-sm text-slate-500 py-8">No queued offline actions.</p>
-                    ) : (
-                        pendingPunches.map((item) => (
-                            <div
-                                key={item.id}
-                                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-white/10 flex items-center justify-between gap-3"
-                            >
-                                <div className="min-w-0">
-                                    <StatusBadge
-                                        tone={
-                                            item.type === 'check-in'
-                                                ? 'success'
-                                                : item.type === 'check-out'
-                                                ? 'danger'
-                                                : 'warning'
-                                        }
-                                    >
-                                        {item.type}
-                                    </StatusBadge>
-                                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1.5">
-                                        {new Date(item.timestamp).toLocaleString()}
-                                    </p>
-                                    {item.payload?.reason && (
-                                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 truncate">
-                                            {item.payload.reason}
-                                        </p>
-                                    )}
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setPendingConfirm({ type: 'delete-item', id: item.id })}
-                                    className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
-                                    title="Remove item"
-                                >
-                                    <Trash2 size={15} />
-                                </button>
-                            </div>
-                        ))
-                    )}
-                </div>
-            </Modal>
-
-            <ConfirmDialog
-                open={Boolean(pendingConfirm)}
-                onClose={() => setPendingConfirm(null)}
-                title={pendingConfirm?.type === 'clear-all' ? 'Clear Offline Queue?' : 'Remove Queued Punch?'}
-                message={
-                    pendingConfirm?.type === 'clear-all'
-                        ? 'All unsynced offline punches on this device will be permanently removed.'
-                        : 'This offline punch entry will be removed from the device queue.'
-                }
-                confirmLabel="Delete"
-                onConfirm={async () => {
-                    if (pendingConfirm.type === 'clear-all') {
-                        await handleClearQueue();
-                    } else {
-                        await offlineStore.deletePendingPunch(pendingConfirm.id);
-                        setPendingConfirm(null);
-                        fetchPendingPunches();
-                        showToast('Queued item removed.', 'info');
-                    }
-                }}
-            />
         </div>
     );
 };

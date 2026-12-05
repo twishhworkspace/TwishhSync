@@ -20,19 +20,38 @@ import {
     Radio,
     Clock,
     CornerDownLeft,
+    Calendar,
+    MapPin,
+    CheckCircle2,
+    XCircle,
+    RefreshCw,
+    CloudOff,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from '../api/axios';
 import { useTheme } from '../context/ThemeContext';
+import OfflineQueueDrawer from './OfflineQueueDrawer';
+import { offlineStore, OFFLINE_QUEUE_EVENT, OPEN_OFFLINE_DRAWER_EVENT } from '../utils/offlineStore';
 
 const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenFeedback }) => {
     const { isDark, toggleTheme } = useTheme();
     const [isOnline, setIsOnline] = useState(navigator.onLine);
-    const [notifications, setNotifications] = useState([]);
+    const [feedItems, setFeedItems] = useState([]);
+    const [feedFilter, setFeedFilter] = useState('all'); // all | approvals | notices
+    const [feedLoading, setFeedLoading] = useState(false);
     const [employees, setEmployees] = useState([]);
     const [showHistory, setShowHistory] = useState(false);
-    const [unreadCount, setUnreadCount] = useState(0);
+    const [seenIds, setSeenIds] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`twishh-notif-seen-${user?.id || 'anon'}`);
+            return raw ? JSON.parse(raw) : [];
+        } catch {
+            return [];
+        }
+    });
     const [showProfileCard, setShowProfileCard] = useState(false);
+    const [queueCount, setQueueCount] = useState(0);
+    const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
 
     // Command Palette Modal (Ctrl+K / Cmd+K)
     const [paletteOpen, setPaletteOpen] = useState(false);
@@ -69,27 +88,157 @@ const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenF
     }, []);
 
     useEffect(() => {
-        const fetchData = async () => {
+        const refreshQueueCount = async () => {
             try {
-                if (user?.role === 'SUPER_ADMIN') return;
-                if (user?.role !== 'EMPLOYEE') {
-                    const empRes = await axios.get('admin/employees');
-                    setEmployees(Array.isArray(empRes.data) ? empRes.data : []);
-                }
-                const noticeRes = await axios.get('attendance/notices');
-                setNotifications(Array.isArray(noticeRes.data) ? noticeRes.data : []);
-                setUnreadCount((noticeRes.data || []).length);
-            } catch (err) {
-                console.error('System Sync Failed:', err);
+                const list = await offlineStore.getPendingPunches();
+                setQueueCount(Array.isArray(list) ? list.length : 0);
+            } catch {
+                // Ignore IDB errors
             }
         };
-        fetchData();
-    }, [user]);
+        refreshQueueCount();
+        const onOpenDrawer = () => setQueueDrawerOpen(true);
+        window.addEventListener(OFFLINE_QUEUE_EVENT, refreshQueueCount);
+        window.addEventListener(OPEN_OFFLINE_DRAWER_EVENT, onOpenDrawer);
+        return () => {
+            window.removeEventListener(OFFLINE_QUEUE_EVENT, refreshQueueCount);
+            window.removeEventListener(OPEN_OFFLINE_DRAWER_EVENT, onOpenDrawer);
+        };
+    }, []);
+
+    const loadNotificationsFeed = useMemo(
+        () => async () => {
+            if (!user || user.role === 'SUPER_ADMIN') return;
+            setFeedLoading(true);
+            try {
+                const requests = [axios.get('attendance/notices')];
+                if (user.role === 'EMPLOYEE') {
+                    requests.push(axios.get('leave/my'));
+                    requests.push(axios.get('out-location/my'));
+                } else {
+                    requests.push(axios.get('admin/requests/leave?status=PENDING'));
+                    requests.push(axios.get('admin/requests/out-location?status=PENDING'));
+                }
+
+                const [noticeRes, leaveRes, outRes] = await Promise.allSettled(requests);
+                const combined = [];
+                const nowMs = Date.now();
+                const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+
+                if (noticeRes.status === 'fulfilled' && Array.isArray(noticeRes.value.data)) {
+                    noticeRes.value.data.forEach((n) => {
+                        const dateRef = n.scheduledDate ? new Date(n.scheduledDate) : new Date(n.createdAt);
+                        const isHoliday = n.type === 'HOLIDAY';
+                        const isUpcomingHoliday =
+                            isHoliday && dateRef.getTime() >= nowMs - 86400000 && dateRef.getTime() <= nowMs + fourteenDaysMs;
+                        combined.push({
+                            id: `notice-${n.id}`,
+                            category: 'notices',
+                            kind: isHoliday ? (isUpcomingHoliday ? 'UPCOMING HOLIDAY' : 'HOLIDAY') : 'NOTICE',
+                            tone: isHoliday ? 'success' : 'brand',
+                            title: n.title,
+                            message: n.message,
+                            timestamp: n.scheduledDate || n.createdAt,
+                            targetView: isAdmin ? 'notices' : 'terminal',
+                        });
+                    });
+                }
+
+                if (leaveRes.status === 'fulfilled' && Array.isArray(leaveRes.value.data)) {
+                    leaveRes.value.data.slice(0, 10).forEach((l) => {
+                        if (user.role === 'EMPLOYEE' && l.status === 'PENDING') return;
+                        combined.push({
+                            id: `leave-${l.id}-${l.status}`,
+                            category: 'approvals',
+                            kind:
+                                user.role === 'EMPLOYEE'
+                                    ? `LEAVE ${l.status}`
+                                    : 'LEAVE REQUEST',
+                            tone: l.status === 'APPROVED' ? 'success' : l.status === 'REJECTED' ? 'danger' : 'warning',
+                            title:
+                                user.role === 'EMPLOYEE'
+                                    ? `${l.type || 'Leave'} (${l.status.toLowerCase()})`
+                                    : `${l.user?.name || 'Employee'} requested leave`,
+                            message: `${new Date(l.startDate).toLocaleDateString('en-GB')} – ${new Date(
+                                l.endDate
+                            ).toLocaleDateString('en-GB')}${l.reason ? ` • ${l.reason}` : ''}`,
+                            timestamp: l.updatedAt || l.createdAt,
+                            targetView: 'requests',
+                        });
+                    });
+                }
+
+                if (outRes.status === 'fulfilled' && Array.isArray(outRes.value.data)) {
+                    outRes.value.data.slice(0, 10).forEach((o) => {
+                        if (user.role === 'EMPLOYEE' && o.status === 'PENDING') return;
+                        combined.push({
+                            id: `out-${o.id}-${o.status}`,
+                            category: 'approvals',
+                            kind:
+                                user.role === 'EMPLOYEE'
+                                    ? `REMOTE PUNCH ${o.status}`
+                                    : 'REMOTE PUNCH',
+                            tone: o.status === 'APPROVED' ? 'success' : o.status === 'REJECTED' ? 'danger' : 'warning',
+                            title:
+                                user.role === 'EMPLOYEE'
+                                    ? `Out-of-location request ${o.status.toLowerCase()}`
+                                    : `${o.user?.name || 'Employee'} remote check-in`,
+                            message: o.reason || 'Field / remote location punch request',
+                            timestamp: o.updatedAt || o.createdAt,
+                            targetView: 'requests',
+                        });
+                    });
+                }
+
+                combined.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+                setFeedItems(combined);
+            } catch (err) {
+                console.error('Notification feed sync failed:', err);
+            } finally {
+                setFeedLoading(false);
+            }
+        },
+        [user, isAdmin]
+    );
+
+    useEffect(() => {
+        const fetchEmployees = async () => {
+            if (!user || user.role === 'SUPER_ADMIN' || user.role === 'EMPLOYEE') return;
+            try {
+                const empRes = await axios.get('admin/employees');
+                setEmployees(Array.isArray(empRes.data) ? empRes.data : []);
+            } catch {
+                // Silent ignore
+            }
+        };
+        fetchEmployees();
+        loadNotificationsFeed();
+    }, [user, loadNotificationsFeed]);
+
+    const unreadCount = useMemo(
+        () => feedItems.filter((item) => !seenIds.includes(item.id)).length,
+        [feedItems, seenIds]
+    );
+
+    const markAllAsRead = (items = feedItems) => {
+        const nextIds = Array.from(new Set([...seenIds, ...items.map((i) => i.id)])).slice(-150);
+        setSeenIds(nextIds);
+        try {
+            localStorage.setItem(`twishh-notif-seen-${user?.id || 'anon'}`, JSON.stringify(nextIds));
+        } catch {
+            // Ignore storage limits
+        }
+    };
 
     const handleOpenHistory = () => {
         setShowHistory(true);
-        setUnreadCount(0);
+        loadNotificationsFeed();
     };
+
+    const visibleFeedItems = useMemo(() => {
+        if (feedFilter === 'all') return feedItems;
+        return feedItems.filter((i) => i.category === feedFilter);
+    }, [feedItems, feedFilter]);
 
     const viewTitles = {
         dashboard: 'Dashboard',
@@ -249,6 +398,21 @@ const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenF
                     >
                         <Search size={17} />
                     </button>
+                    {(queueCount > 0 || !isOnline) && user?.role === 'EMPLOYEE' && (
+                        <button
+                            type="button"
+                            onClick={() => setQueueDrawerOpen(true)}
+                            aria-label="Open offline sync queue"
+                            title="Offline Sync Queue"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-500/25 transition-colors cursor-pointer"
+                        >
+                            <CloudOff size={14} />
+                            <span className="tabular-nums">
+                                {queueCount > 0 ? `Queue (${queueCount})` : 'Offline'}
+                            </span>
+                        </button>
+                    )}
+
                     <div
                         className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${
                             isOnline
@@ -509,76 +673,140 @@ const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenF
                             onClick={(e) => e.stopPropagation()}
                             className="absolute right-0 top-0 h-full w-full max-w-xl bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-white/10 shadow-2xl flex flex-col"
                         >
-                            <div className="px-6 py-5 border-b border-slate-200 dark:border-white/10 flex justify-between items-center shrink-0">
-                                <div>
-                                    <h3 className="font-bold font-display text-lg text-slate-900 dark:text-white flex items-center gap-2">
-                                        <span className="w-2 h-2 bg-indigo-600 rounded-full" />
-                                        Notices & Announcements
-                                    </h3>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                        Company updates, shift notices, and holidays
-                                    </p>
+                            <div className="px-6 py-4 border-b border-slate-200 dark:border-white/10 space-y-3 shrink-0">
+                                <div className="flex justify-between items-center gap-2">
+                                    <div>
+                                        <h3 className="font-bold font-display text-lg text-slate-900 dark:text-white flex items-center gap-2">
+                                            <span className="w-2 h-2 bg-indigo-600 rounded-full" />
+                                            Activity &amp; Notification Feed
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            Leave approvals, remote punches, notices, and upcoming holidays
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        {unreadCount > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => markAllAsRead()}
+                                                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 transition-colors cursor-pointer"
+                                            >
+                                                Mark all read
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={loadNotificationsFeed}
+                                            aria-label="Refresh feed"
+                                            title="Refresh feed"
+                                            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                        >
+                                            <RefreshCw size={16} className={feedLoading ? 'animate-spin' : ''} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowHistory(false)}
+                                            aria-label="Close notifications"
+                                            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                        >
+                                            <X size={20} />
+                                        </button>
+                                    </div>
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowHistory(false)}
-                                    aria-label="Close notifications"
-                                    className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
-                                >
-                                    <X size={20} />
-                                </button>
+
+                                <div className="flex gap-1.5">
+                                    {[
+                                        { id: 'all', label: 'All' },
+                                        { id: 'approvals', label: 'Approvals & Leaves' },
+                                        { id: 'notices', label: 'Notices & Holidays' },
+                                    ].map((t) => (
+                                        <button
+                                            key={t.id}
+                                            type="button"
+                                            onClick={() => setFeedFilter(t.id)}
+                                            className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                                                feedFilter === t.id
+                                                    ? 'bg-indigo-600 text-white'
+                                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                            }`}
+                                        >
+                                            {t.label}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
 
                             <div className="flex-1 overflow-y-auto p-6 custom-scrollbar">
-                                {notifications.length === 0 ? (
+                                {visibleFeedItems.length === 0 ? (
                                     <div className="py-20 text-center">
                                         <Bell size={36} className="mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                                         <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
-                                            No announcements yet.
+                                            {feedLoading ? 'Loading updates...' : 'No notifications in this category.'}
                                         </p>
                                     </div>
                                 ) : (
-                                    <div className="space-y-5">
-                                        {notifications.map((notice) => {
-                                            const nDate = notice.scheduledDate
-                                                ? new Date(notice.scheduledDate)
-                                                : new Date(notice.createdAt);
-                                            const lines = (notice.title || '').split('\n');
-                                            const hasMultiple = lines.length > 1;
+                                    <div className="space-y-4">
+                                        {visibleFeedItems.map((item) => {
+                                            const nDate = new Date(item.timestamp);
+                                            const isUnread = !seenIds.includes(item.id);
+                                            const toneCls =
+                                                item.tone === 'success'
+                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25'
+                                                    : item.tone === 'danger'
+                                                    ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/25'
+                                                    : item.tone === 'warning'
+                                                    ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/25'
+                                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/25';
+
                                             return (
                                                 <div
-                                                    key={notice.id}
-                                                    className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-white/10"
+                                                    key={item.id}
+                                                    className={`p-4 rounded-2xl border transition-colors ${
+                                                        isUnread
+                                                            ? 'bg-indigo-50/40 dark:bg-indigo-500/[0.06] border-indigo-200 dark:border-indigo-500/30'
+                                                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200/80 dark:border-white/10'
+                                                    }`}
                                                 >
                                                     <div className="mb-2 flex justify-between items-center gap-2">
-                                                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                                                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                                                            {item.kind.includes('HOLIDAY') ? (
+                                                                <Calendar size={12} className="text-emerald-600 dark:text-emerald-400" />
+                                                            ) : item.kind.includes('REMOTE') ? (
+                                                                <MapPin size={12} className="text-indigo-600 dark:text-indigo-400" />
+                                                            ) : item.tone === 'success' ? (
+                                                                <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400" />
+                                                            ) : item.tone === 'danger' ? (
+                                                                <XCircle size={12} className="text-rose-600 dark:text-rose-400" />
+                                                            ) : null}
                                                             {nDate.toLocaleDateString('en-GB', {
                                                                 day: '2-digit',
                                                                 month: 'short',
                                                                 year: 'numeric',
                                                             })}
                                                         </span>
-                                                        <span
-                                                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                                                                notice.type === 'HOLIDAY'
-                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25'
-                                                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/25'
-                                                            }`}
-                                                        >
-                                                            {notice.type}
+                                                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${toneCls}`}>
+                                                            {item.kind}
                                                         </span>
                                                     </div>
-                                                    {hasMultiple && (
-                                                        <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 mb-0.5">
-                                                            {lines[0]}
-                                                        </p>
-                                                    )}
-                                                    <h4 className="text-base font-bold font-display text-slate-900 dark:text-white mb-2">
-                                                        {hasMultiple ? lines.slice(1).join(' ') : lines[0]}
+                                                    <h4 className="text-sm sm:text-base font-bold font-display text-slate-900 dark:text-white mb-1">
+                                                        {item.title}
                                                     </h4>
-                                                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
-                                                        {notice.message}
+                                                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                                                        {item.message}
                                                     </p>
+                                                    <div className="mt-3 flex justify-end">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                markAllAsRead([item]);
+                                                                setShowHistory(false);
+                                                                setView(item.targetView);
+                                                            }}
+                                                            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                                        >
+                                                            Open {item.category === 'approvals' ? 'Requests' : isAdmin ? 'Notices' : 'Workspace'} →
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             );
                                         })}
@@ -589,6 +817,11 @@ const Topbar = ({ user, view, setView, onToggleSidebar, setGlobalSearch, onOpenF
                     </div>
                 )}
             </AnimatePresence>
+
+            <OfflineQueueDrawer
+                open={queueDrawerOpen}
+                onClose={() => setQueueDrawerOpen(false)}
+            />
         </>
     );
 };

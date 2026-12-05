@@ -1,7 +1,3 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
-
 const safeStatus = (l) => (l.isVirtual ? (l.status || 'ABSENT') : (l.status || 'PRESENT'));
 
 // Robust YYYY-MM-DD formatter to avoid timezone shift issues (Bug Fix for Holidays)
@@ -14,7 +10,7 @@ const formatYMD = (d) => {
     return `${y}-${m}-${day}`;
 };
 
-export const exportToExcel = ({
+export const exportToExcel = async ({
     selectedUser,
     employees,
     logs,
@@ -29,6 +25,8 @@ export const exportToExcel = ({
     showToast
 }) => {
     try {
+        const xlsxMod = await import('xlsx');
+        const XLSX = xlsxMod.default && xlsxMod.default.utils ? xlsxMod.default : xlsxMod;
         const currentEmployee = employees.find(e => String(e.id) === String(selectedUser));
         const empName = currentEmployee ? currentEmployee.name.replace(/\s+/g, '_') : "Company_Wide";
 
@@ -234,7 +232,7 @@ export const exportToExcel = ({
     }
 };
 
-export const exportToPDF = ({
+export const exportToPDF = async ({
     selectedUser,
     employees,
     logs,
@@ -247,6 +245,11 @@ export const exportToPDF = ({
     showToast
 }) => {
     try {
+        const [{ jsPDF }, autoTableMod] = await Promise.all([
+            import('jspdf'),
+            import('jspdf-autotable'),
+        ]);
+        const autoTable = autoTableMod.default || autoTableMod;
         const currentEmployee = employees.find(e => String(e.id) === String(selectedUser));
         const empName = currentEmployee ? currentEmployee.name.replace(/\s+/g, '_') : "Company_Wide";
         const doc = new jsPDF();
