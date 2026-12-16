@@ -27,9 +27,24 @@ const dbPromise = openDB(DB_NAME, 2, {
 export const offlineStore = {
   async savePendingPunch(punchData) {
     const db = await dbPromise;
+    const nowIso = new Date().toISOString();
+    const punchDayIst = new Date(nowIso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+    if (punchData?.type === 'check-in' || punchData?.type === 'check-out') {
+      const existingAll = await db.getAll(STORE_NAME);
+      const dup = existingAll.find((item) => {
+        if (item.type !== punchData.type || !item.timestamp) return false;
+        const itemDayIst = new Date(item.timestamp).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        return itemDayIst === punchDayIst;
+      });
+      if (dup) {
+        return dup.id;
+      }
+    }
+
     const id = await db.put(STORE_NAME, {
       ...punchData,
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
       status: 'pending',
       attempts: 0,
       lastError: null,

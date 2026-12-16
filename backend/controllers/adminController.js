@@ -10,6 +10,7 @@ const {
   formatISTDisplayDate,
   formatISTTime
 } = require('../utils/timezone');
+const { withAttendanceLock, getAttendanceLockKey, findSameDayAttendance } = require('../utils/attendanceLock');
 
 function resolveCompanyScope(req) {
   if (req.user.companyId) return req.user.companyId;
@@ -533,17 +534,32 @@ const adjustAttendanceLog = async (req, res) => {
         return res.status(400).json({ error: 'Invalid check-in or check-out timestamp.' });
       }
 
-      const updated = await prisma.attendance.update({
-        where: { id },
-        data: {
-          checkIn: nextIn,
-          checkOut: nextOut,
-          status: status || existing.status,
-          isAutoCheckout: false,
-          notes: cleanNotes
+      const txRes = await withAttendanceLock(
+        prisma,
+        getAttendanceLockKey(existing.userId, nextIn),
+        async (tx) => {
+          const conflicting = await findSameDayAttendance(tx, existing.userId, nextIn, id);
+          if (conflicting) {
+            return { errorStatus: 409, error: 'Another attendance record already exists for this employee on that shift date.' };
+          }
+          const updated = await tx.attendance.update({
+            where: { id },
+            data: {
+              checkIn: nextIn,
+              checkOut: nextOut,
+              status: status || existing.status,
+              isAutoCheckout: false,
+              notes: cleanNotes
+            }
+          });
+          return { updated };
         }
-      });
-      return res.json({ message: 'Attendance log updated', log: updated });
+      );
+
+      if (txRes.errorStatus) {
+        return res.status(txRes.errorStatus).json({ error: txRes.error });
+      }
+      return res.json({ message: 'Attendance log updated', log: txRes.updated });
     }
 
     if (!userId || !checkIn) {
@@ -563,18 +579,51 @@ const adjustAttendanceLog = async (req, res) => {
       return res.status(400).json({ error: 'Invalid check-in or check-out timestamp.' });
     }
 
-    const created = await prisma.attendance.create({
-      data: {
-        companyId: targetUser.companyId,
-        userId: targetUser.id,
-        checkIn: parsedIn,
-        checkOut: parsedOut,
-        status: status || 'PRESENT',
-        isAutoCheckout: false,
-        notes: cleanNotes
+    const txRes = await withAttendanceLock(
+      prisma,
+      getAttendanceLockKey(targetUser.id, parsedIn),
+      async (tx) => {
+        const existingSameDay = await findSameDayAttendance(tx, targetUser.id, parsedIn);
+        if (existingSameDay) {
+          const isSystemPlaceholder = String(existingSameDay.notes || '').startsWith('SYSTEM_GEN:');
+          if (isSystemPlaceholder) {
+            const updated = await tx.attendance.update({
+              where: { id: existingSameDay.id },
+              data: {
+                checkIn: parsedIn,
+                checkOut: parsedOut,
+                status: status || 'PRESENT',
+                isAutoCheckout: false,
+                notes: cleanNotes
+              }
+            });
+            return { statusCode: 200, log: updated, message: 'Attendance entry updated' };
+          }
+          return {
+            errorStatus: 409,
+            error: 'An attendance entry already exists for this employee on that date. Please edit the existing log instead.'
+          };
+        }
+
+        const created = await tx.attendance.create({
+          data: {
+            companyId: targetUser.companyId,
+            userId: targetUser.id,
+            checkIn: parsedIn,
+            checkOut: parsedOut,
+            status: status || 'PRESENT',
+            isAutoCheckout: false,
+            notes: cleanNotes
+          }
+        });
+        return { statusCode: 201, log: created, message: 'Attendance entry recorded' };
       }
-    });
-    res.status(201).json({ message: 'Attendance entry recorded', log: created });
+    );
+
+    if (txRes.errorStatus) {
+      return res.status(txRes.errorStatus).json({ error: txRes.error });
+    }
+    res.status(txRes.statusCode).json({ message: txRes.message, log: txRes.log });
   } catch (err) {
     console.error('Adjust Attendance Error:', err);
     res.status(500).json({ error: 'Failed to save attendance adjustment' });
@@ -634,10 +683,11 @@ const getAnalytics = async (req, res) => {
     const windowStart = new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000);
     const todayEnd = getAttendanceDayEnd(new Date());
 
-    // Fetch all 7 days in a single query
+    // Fetch all 7 days in a single query (active employees only)
     const logs = await prisma.attendance.findMany({
       where: {
         ...(companyId ? { companyId } : {}),
+        user: { isActive: true },
         checkIn: { gte: windowStart, lt: todayEnd }
       },
       select: { userId: true, status: true, checkIn: true }

@@ -10,10 +10,14 @@ const axios = require('axios');
 const sendOTP = async (email, otp, options = {}) => {
   const purpose = options.purpose || 'DEVICE_VERIFY';
 
-  if (process.env.FRONTEND_URL && process.env.MAIL_BRIDGE_KEY) {
+  const primaryOrigin = (process.env.MAIL_BRIDGE_URL || process.env.FRONTEND_URL || '')
+    .split(',')[0]
+    .trim()
+    .replace(/\/+$/, '');
+
+  if (primaryOrigin && process.env.MAIL_BRIDGE_KEY) {
     try {
-      const base = process.env.FRONTEND_URL.replace(/\/+$/, '');
-      const bridgeUrl = `${base}/api/send-otp`;
+      const bridgeUrl = `${primaryOrigin}/api/send-otp`;
       const response = await axios.post(
         bridgeUrl,
         {

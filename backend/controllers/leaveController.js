@@ -1,6 +1,7 @@
 const xss = require('xss');
 const prisma = require('../db');
 const { getAttendanceDayStart, getAttendanceDayEnd, IST_OFFSET } = require('../utils/timezone');
+const { withAttendanceLock } = require('../utils/attendanceLock');
 
 const submitLeaveRequest = async (req, res) => {
   const { startDate, endDate, reason } = req.body || {};
@@ -99,59 +100,75 @@ const processLeaveRequest = async (req, res) => {
     }
 
     const newStatus = action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-    await prisma.leaveRequest.update({
-      where: { id },
-      data: { status: newStatus }
-    });
 
-    // If approved, insert/update LEAVE attendance records aligned to IST 5:00 AM attendance days
-    if (newStatus === 'APPROVED') {
-      const startIst = new Date(new Date(request.startDate).getTime() + IST_OFFSET);
-      startIst.setUTCHours(10, 0, 0, 0);
-      const endIst = new Date(new Date(request.endDate).getTime() + IST_OFFSET);
-      endIst.setUTCHours(10, 0, 0, 0);
+    const txRes = await withAttendanceLock(prisma, `leave:${request.userId}`, async (tx) => {
+      const freshReq = await tx.leaveRequest.findFirst({ where: whereClause });
+      if (!freshReq) {
+        return { errorStatus: 404, error: 'Leave request not found or access denied.' };
+      }
+      if (freshReq.status !== 'PENDING') {
+        return { errorStatus: 400, error: `Leave request is already ${freshReq.status.toLowerCase()}.` };
+      }
 
-      const rangeStart = getAttendanceDayStart(new Date(startIst.getTime() - IST_OFFSET));
-      const rangeEnd = getAttendanceDayEnd(new Date(endIst.getTime() - IST_OFFSET));
-
-      const existingLogs = await prisma.attendance.findMany({
-        where: {
-          userId: request.userId,
-          checkIn: { gte: rangeStart, lt: rangeEnd }
-        }
+      await tx.leaveRequest.update({
+        where: { id },
+        data: { status: newStatus }
       });
 
-      const toCreate = [];
-      let cursor = new Date(startIst);
-      while (cursor <= endIst) {
-        const refUtc = new Date(cursor.getTime() - IST_OFFSET);
-        const dayStart = getAttendanceDayStart(refUtc);
-        const dayEnd = getAttendanceDayEnd(refUtc);
+      // If approved, insert/update LEAVE attendance records aligned to IST 5:00 AM attendance days
+      if (newStatus === 'APPROVED') {
+        const startIst = new Date(new Date(freshReq.startDate).getTime() + IST_OFFSET);
+        startIst.setUTCHours(10, 0, 0, 0);
+        const endIst = new Date(new Date(freshReq.endDate).getTime() + IST_OFFSET);
+        endIst.setUTCHours(10, 0, 0, 0);
 
-        const match = existingLogs.find((l) => l.checkIn >= dayStart && l.checkIn < dayEnd);
-        if (!match) {
-          toCreate.push({
-            userId: request.userId,
-            companyId: request.companyId,
-            checkIn: refUtc,
-            status: 'LEAVE',
-            notes: `Approved Leave: ${request.reason}`
-          });
-        } else {
-          await prisma.attendance.update({
-            where: { id: match.id },
-            data: {
+        const rangeStart = getAttendanceDayStart(new Date(startIst.getTime() - IST_OFFSET));
+        const rangeEnd = getAttendanceDayEnd(new Date(endIst.getTime() - IST_OFFSET));
+
+        const existingLogs = await tx.attendance.findMany({
+          where: {
+            userId: freshReq.userId,
+            checkIn: { gte: rangeStart, lt: rangeEnd }
+          }
+        });
+
+        const toCreate = [];
+        let cursor = new Date(startIst);
+        while (cursor <= endIst) {
+          const refUtc = new Date(cursor.getTime() - IST_OFFSET);
+          const dayStart = getAttendanceDayStart(refUtc);
+          const dayEnd = getAttendanceDayEnd(refUtc);
+
+          const match = existingLogs.find((l) => l.checkIn >= dayStart && l.checkIn < dayEnd);
+          if (!match) {
+            toCreate.push({
+              userId: freshReq.userId,
+              companyId: freshReq.companyId,
+              checkIn: refUtc,
               status: 'LEAVE',
-              notes: match.notes ? `${match.notes} | Approved Leave: ${request.reason}` : `Approved Leave: ${request.reason}`
-            }
-          });
+              notes: `Approved Leave: ${freshReq.reason}`
+            });
+          } else {
+            await tx.attendance.update({
+              where: { id: match.id },
+              data: {
+                status: 'LEAVE',
+                notes: match.notes ? `${match.notes} | Approved Leave: ${freshReq.reason}` : `Approved Leave: ${freshReq.reason}`
+              }
+            });
+          }
+          cursor.setUTCDate(cursor.getUTCDate() + 1);
         }
-        cursor.setUTCDate(cursor.getUTCDate() + 1);
-      }
 
-      if (toCreate.length > 0) {
-        await prisma.attendance.createMany({ data: toCreate });
+        if (toCreate.length > 0) {
+          await tx.attendance.createMany({ data: toCreate });
+        }
       }
+      return { ok: true };
+    });
+
+    if (txRes.errorStatus) {
+      return res.status(txRes.errorStatus).json({ error: txRes.error });
     }
 
     res.json({ message: `Leave request ${newStatus.toLowerCase()} successfully` });

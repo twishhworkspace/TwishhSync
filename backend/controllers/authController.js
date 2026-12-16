@@ -46,6 +46,28 @@ async function findUserByIdentifier(identifier, include = {}) {
   });
 }
 
+function getAllowedOrigins() {
+  const raw = process.env.ORIGIN || process.env.FRONTEND_URL || 'http://localhost:5173';
+  const list = raw
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return list.length === 1 ? list[0] : list;
+}
+
+function getCookieValue(req, name) {
+  const header = req.headers.cookie || '';
+  const match = header.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${name}=`));
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match.slice(name.length + 1));
+  } catch {
+    return '';
+  }
+}
+
+const SESSION_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
+
 function issueDeviceSession(res, user, boundDeviceId) {
   if (!process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET_MISSING');
@@ -59,7 +81,8 @@ function issueDeviceSession(res, user, boundDeviceId) {
       companyId: user.companyId,
       deviceId: boundDeviceId || null
     },
-    process.env.JWT_SECRET
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_EXPIRES_IN || '30d' }
   );
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -68,7 +91,7 @@ function issueDeviceSession(res, user, boundDeviceId) {
     secure: isProd,
     sameSite: isProd ? 'none' : 'lax',
     path: '/',
-    maxAge: TEN_YEARS_MS
+    maxAge: SESSION_EXPIRY_MS
   });
 
   return {
@@ -180,7 +203,7 @@ const login = async (req, res) => {
       company: true,
       authenticators: { select: { id: true } }
     });
-    if (!user) return res.status(401).json({ error: 'Wrong username entered' });
+    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
 
     const ua = req.headers['user-agent'] || '';
     const isMobile = /mobile|iphone|ipad|android/i.test(ua);
@@ -199,7 +222,7 @@ const login = async (req, res) => {
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(401).json({ error: 'Wrong password entered' });
+    if (!isMatch) return res.status(401).json({ error: 'Invalid credentials' });
 
     const bindingResult = await handleDeviceBindingOrOtp({ user, clientDeviceId, req });
     if (bindingResult.errorStatus) {
@@ -538,9 +561,21 @@ const getRegistrationOptions = async (req, res) => {
     });
     options.hints = ['client-device'];
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { currentChallenge: options.challenge }
+    if (!process.env.JWT_SECRET) {
+      return res.status(500).json({ error: 'Server authentication key not configured' });
+    }
+    const challengeToken = jwt.sign(
+      { uid: user.id, challenge: options.challenge },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+    const isProd = process.env.NODE_ENV === 'production';
+    res.cookie('webauthn_challenge', challengeToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: isProd ? 'none' : 'lax',
+      path: '/',
+      maxAge: 5 * 60 * 1000
     });
 
     res.json(options);
@@ -558,19 +593,33 @@ const verifyPasskeyRegistration = async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const expectedChallenge = user.currentChallenge;
+    const challengeToken = req.cookies?.webauthn_challenge;
+    let expectedChallenge = null;
+    if (challengeToken && process.env.JWT_SECRET) {
+      try {
+        const decoded = jwt.verify(challengeToken, process.env.JWT_SECRET);
+        if (String(decoded.uid) === String(userId)) {
+          expectedChallenge = decoded.challenge;
+        }
+      } catch {}
+    }
+    if (!expectedChallenge) {
+      expectedChallenge = user.currentChallenge;
+    }
     if (!expectedChallenge) {
       return res.status(400).json({ error: 'No active registration challenge found' });
     }
+    res.clearCookie('webauthn_challenge', { path: '/' });
 
-    const expectedOrigin = (process.env.ORIGIN || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    const expectedOrigin = getAllowedOrigins();
     const expectedRPID = process.env.RP_ID || 'localhost';
 
     const verification = await verifyRegistrationResponse({
       response: body,
       expectedChallenge,
       expectedOrigin,
-      expectedRPID
+      expectedRPID,
+      requireUserVerification: true
     });
 
     const { verified, registrationInfo } = verification;
@@ -643,9 +692,21 @@ const getLoginOptions = async (req, res) => {
     });
     options.hints = ['client-device'];
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { currentChallenge: options.challenge }
+    if (!process.env.JWT_SECRET) {
+      return res.status(500).json({ error: 'Server authentication key not configured' });
+    }
+    const challengeToken = jwt.sign(
+      { uid: user.id, challenge: options.challenge },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+    const isProd = process.env.NODE_ENV === 'production';
+    res.cookie('webauthn_challenge', challengeToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: isProd ? 'none' : 'lax',
+      path: '/',
+      maxAge: 5 * 60 * 1000
     });
 
     res.json(options);
@@ -686,12 +747,25 @@ const verifyPasskeyLogin = async (req, res) => {
       return res.status(403).json({ error: 'Your company access has been suspended by the platform administrator.' });
     }
 
-    const expectedChallenge = user.currentChallenge;
+    let expectedChallenge = null;
+    const challengeToken = getCookieValue(req, 'webauthn_challenge');
+    if (challengeToken && process.env.JWT_SECRET) {
+      try {
+        const decoded = jwt.verify(challengeToken, process.env.JWT_SECRET);
+        if (decoded && decoded.uid === user.id && decoded.challenge) {
+          expectedChallenge = decoded.challenge;
+        }
+      } catch {
+        expectedChallenge = null;
+      }
+    }
+    res.clearCookie('webauthn_challenge', { path: '/' });
+
     if (!expectedChallenge) {
-      return res.status(400).json({ error: 'No active login challenge found' });
+      return res.status(400).json({ error: 'No active or valid biometric challenge found' });
     }
 
-    const expectedOrigin = (process.env.ORIGIN || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    const expectedOrigin = getAllowedOrigins();
     const expectedRPID = process.env.RP_ID || 'localhost';
 
     const matchingAuth = user.authenticators.find((auth) => auth.credentialID === credential.id);
@@ -704,6 +778,7 @@ const verifyPasskeyLogin = async (req, res) => {
       expectedChallenge,
       expectedOrigin,
       expectedRPID,
+      requireUserVerification: true,
       credential: {
         id: matchingAuth.credentialID,
         publicKey: Buffer.from(matchingAuth.credentialPublicKey, 'base64'),
@@ -716,11 +791,6 @@ const verifyPasskeyLogin = async (req, res) => {
       await prisma.authenticator.update({
         where: { id: matchingAuth.id },
         data: { counter: authenticationInfo.newCounter }
-      });
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { currentChallenge: null }
       });
 
       const bindingResult = await handleDeviceBindingOrOtp({ user, clientDeviceId, req });

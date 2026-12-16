@@ -29,25 +29,27 @@ const getDistance = (lat1, lon1, lat2, lon2) => {
  * @param {number} accuracy - GPS accuracy in meters
  * @returns {object} - { inRange: boolean, lowPrecision: boolean }
  */
-const isWithinRange = (userLocation, offices, accuracy = 0) => {
-  const GEOFENCE_STRICT_MODE = process.env.GEOFENCE_STRICT_MODE === 'true';
+const isWithinRange = (userLocation, offices, accuracy) => {
   const MAX_ACCURACY_THRESHOLD = parseInt(process.env.MAX_GPS_ACCURACY) || 250; // Increased default to 250m for better UX
 
-  // Signal Quality Check
-  const lowPrecision = accuracy > MAX_ACCURACY_THRESHOLD;
+  // Signal Quality Check (fail closed if accuracy missing/invalid or above threshold)
+  const hasAccuracy = accuracy !== undefined && accuracy !== null && accuracy !== '';
+  const parsedAcc = hasAccuracy ? Number(accuracy) : NaN;
+  const lowPrecision = Number.isNaN(parsedAcc) || parsedAcc > MAX_ACCURACY_THRESHOLD;
 
-  if (!userLocation || !offices || offices.length === 0) {
-    // If strict mode is ON, we fail if no office data exists
-    return { inRange: !GEOFENCE_STRICT_MODE, lowPrecision: false };
+  if (!userLocation || typeof userLocation !== 'string' || !offices || offices.length === 0) {
+    return { inRange: false, lowPrecision: false };
   }
 
   try {
     const [uLat, uLng] = userLocation.split(',').map(Number);
+    if (Number.isNaN(uLat) || Number.isNaN(uLng)) {
+      return { inRange: false, lowPrecision: true };
+    }
     
     const matchedOffice = offices.find(office => {
       const [oLat, oLng] = office.location.split(',').map(Number);
       const distance = getDistance(uLat, uLng, oLat, oLng);
-      // We keep the office.radius (typically 100m) as requested
       return distance <= (office.radius || 100);
     });
 

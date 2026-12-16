@@ -19,13 +19,30 @@ app.set('trust proxy', 1);
 // --- CRITICAL SECURITY MIDDLEWARE ORDER ---
 
 // 1. CORS - MUST BE FIRST
-const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
-  .split(',')
-  .map((o) => o.trim().replace(/\/+$/, ''))
-  .filter(Boolean);
+const path = require('path');
+let isAllowedLanOrListedOrigin;
+try {
+  ({ isAllowedLanOrListedOrigin } = require(path.resolve(__dirname, '..', '..', 'TwishhGateway', 'core', 'lanCors')));
+} catch (_) {
+  const LAN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|[a-zA-Z0-9-]+\.local)(:\d{1,5})?$/i;
+  isAllowedLanOrListedOrigin = (origin, allowedSet) => {
+    if (!origin) return true;
+    const clean = String(origin).trim().replace(/\/+$/, '');
+    return (allowedSet && allowedSet.has(clean)) || LAN_RE.test(clean);
+  };
+}
+const allowedOrigins = new Set(
+  (process.env.FRONTEND_URL || 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
 
 app.use(cors({
-  origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
+  origin: (origin, callback) => {
+    if (isAllowedLanOrListedOrigin(origin, allowedOrigins)) return callback(null, true);
+    return callback(new Error('Origin not allowed by TwishhSync CORS policy'));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Access-Token', 'X-Device-Id']
@@ -73,8 +90,8 @@ app.use(errorMiddleware);
 
 const { startMaintenanceService } = require('./services/maintenanceService');
 
-app.listen(PORT, () => {
-  console.log(`🚀 Master Server listening on port ${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`🚀 Master Server listening on port ${PORT} (all interfaces)`);
   // Start Background Maintenance (Auto-Checkout, Retention, Capacity)
   startMaintenanceService();
 });

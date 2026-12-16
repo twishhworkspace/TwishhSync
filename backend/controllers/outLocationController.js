@@ -1,6 +1,7 @@
 const xss = require('xss');
 const prisma = require('../db');
 const { getAttendanceDayStart, getAttendanceDayEnd } = require('../utils/timezone');
+const { withAttendanceLock, getAttendanceLockKey, findSameDayAttendance } = require('../utils/attendanceLock');
 
 const COORD_REGEX = /^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/;
 
@@ -97,40 +98,51 @@ const processRequest = async (req, res) => {
     const isApprove = action === 'APPROVE' || action === 'APPROVED';
     const newStatus = isApprove ? 'APPROVED' : 'REJECTED';
 
-    await prisma.outLocationRequest.update({
-      where: { id },
-      data: { status: newStatus }
-    });
-
-    // Only grant PRESENT attendance when explicitly approved; rejecting does not overwrite valid on-site attendance
-    if (isApprove) {
-      const attendanceDayStart = getAttendanceDayStart(request.createdAt);
-      const attendanceDayEnd = getAttendanceDayEnd(request.createdAt);
-
-      const existingAttendance = await prisma.attendance.findFirst({
-        where: {
-          userId: request.userId,
-          checkIn: { gte: attendanceDayStart, lt: attendanceDayEnd }
+    const txRes = await withAttendanceLock(
+      prisma,
+      getAttendanceLockKey(request.userId, request.createdAt),
+      async (tx) => {
+        const freshReq = await tx.outLocationRequest.findFirst({ where: whereClause });
+        if (!freshReq) {
+          return { errorStatus: 404, error: 'Request not found or access denied.' };
         }
-      });
+        if (freshReq.status !== 'PENDING') {
+          return { errorStatus: 400, error: `Request is already ${freshReq.status.toLowerCase()}.` };
+        }
 
-      if (existingAttendance) {
-        await prisma.attendance.update({
-          where: { id: existingAttendance.id },
-          data: { status: 'PRESENT', notes: `Out-of-location: ${request.reason}` }
+        await tx.outLocationRequest.update({
+          where: { id },
+          data: { status: newStatus }
         });
-      } else {
-        await prisma.attendance.create({
-          data: {
-            userId: request.userId,
-            companyId: request.companyId,
-            checkIn: request.createdAt,
-            status: 'PRESENT',
-            notes: `Out-of-location: ${request.reason}`,
-            checkInLocation: request.location
+
+        // Only grant PRESENT attendance when explicitly approved; rejecting does not overwrite valid on-site attendance
+        if (isApprove) {
+          const existingAttendance = await findSameDayAttendance(tx, freshReq.userId, freshReq.createdAt);
+
+          if (existingAttendance) {
+            await tx.attendance.update({
+              where: { id: existingAttendance.id },
+              data: { status: 'PRESENT', isAutoCheckout: false, notes: `Out-of-location: ${freshReq.reason}` }
+            });
+          } else {
+            await tx.attendance.create({
+              data: {
+                userId: freshReq.userId,
+                companyId: freshReq.companyId,
+                checkIn: freshReq.createdAt,
+                status: 'PRESENT',
+                notes: `Out-of-location: ${freshReq.reason}`,
+                checkInLocation: freshReq.location
+              }
+            });
           }
-        });
+        }
+        return { ok: true };
       }
+    );
+
+    if (txRes.errorStatus) {
+      return res.status(txRes.errorStatus).json({ error: txRes.error });
     }
 
     res.json({ message: `Request ${newStatus.toLowerCase()} successfully` });

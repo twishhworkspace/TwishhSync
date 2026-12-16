@@ -1,6 +1,7 @@
 const xss = require('xss');
 const prisma = require('../db');
 const { getAttendanceDayStart, getAttendanceDayEnd } = require('../utils/timezone');
+const { withAttendanceLock, getAttendanceLockKey, findSameDayAttendance } = require('../utils/attendanceLock');
 
 const submitRegularization = async (req, res) => {
   if (req.user?.role === 'EMPLOYEE') {
@@ -125,54 +126,60 @@ const processRegularization = async (req, res) => {
     const newStatus = action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
     const cleanAdminNotes = adminNotes ? xss(String(adminNotes).trim()) : '';
 
-    await prisma.$transaction(async (tx) => {
-      await tx.regularizationRequest.update({
-        where: { id },
-        data: {
-          status: newStatus,
-          adminNotes: cleanAdminNotes || null
-        }
-      });
+    const txRes = await withAttendanceLock(
+      prisma,
+      getAttendanceLockKey(existing.userId, existing.requestedIn),
+      async (tx) => {
+        const fresh = await tx.regularizationRequest.findFirst({
+          where: req.user.companyId ? { id, companyId: req.user.companyId } : { id }
+        });
+        if (!fresh) return { errorStatus: 404, error: 'Regularization request not found.' };
+        if (fresh.status !== 'PENDING') return { errorStatus: 400, error: `Request is already ${fresh.status.toLowerCase()}.` };
 
-      if (action === 'APPROVE') {
-        const dayStart = getAttendanceDayStart(existing.requestedIn);
-        const dayEnd = getAttendanceDayEnd(existing.requestedIn);
-
-        const existingAtt = await tx.attendance.findFirst({
-          where: {
-            userId: existing.userId,
-            checkIn: { gte: dayStart, lt: dayEnd }
-          },
-          orderBy: { checkIn: 'asc' }
+        await tx.regularizationRequest.update({
+          where: { id },
+          data: {
+            status: newStatus,
+            adminNotes: cleanAdminNotes || null
+          }
         });
 
-        const noteText = `Regularized: ${existing.reason}`;
-        if (existingAtt) {
-          await tx.attendance.update({
-            where: { id: existingAtt.id },
-            data: {
-              checkIn: existing.requestedIn,
-              checkOut: existing.requestedOut || existingAtt.checkOut,
-              status: 'PRESENT',
-              isAutoCheckout: false,
-              notes: noteText
-            }
-          });
-        } else {
-          await tx.attendance.create({
-            data: {
-              companyId: existing.companyId,
-              userId: existing.userId,
-              checkIn: existing.requestedIn,
-              checkOut: existing.requestedOut || null,
-              status: 'PRESENT',
-              isAutoCheckout: false,
-              notes: noteText
-            }
-          });
+        if (action === 'APPROVE') {
+          const existingAtt = await findSameDayAttendance(tx, fresh.userId, fresh.requestedIn);
+
+          const noteText = `Regularized: ${fresh.reason}`;
+          if (existingAtt) {
+            await tx.attendance.update({
+              where: { id: existingAtt.id },
+              data: {
+                checkIn: fresh.requestedIn,
+                checkOut: fresh.requestedOut || existingAtt.checkOut,
+                status: 'PRESENT',
+                isAutoCheckout: false,
+                notes: noteText
+              }
+            });
+          } else {
+            await tx.attendance.create({
+              data: {
+                companyId: fresh.companyId,
+                userId: fresh.userId,
+                checkIn: fresh.requestedIn,
+                checkOut: fresh.requestedOut || null,
+                status: 'PRESENT',
+                isAutoCheckout: false,
+                notes: noteText
+              }
+            });
+          }
         }
+        return { ok: true };
       }
-    });
+    );
+
+    if (txRes.errorStatus) {
+      return res.status(txRes.errorStatus).json({ error: txRes.error });
+    }
 
     res.json({ message: `Regularization request ${newStatus.toLowerCase()} successfully.` });
   } catch (err) {

@@ -1,13 +1,29 @@
 const safeStatus = (l) => (l.isVirtual ? (l.status || 'ABSENT') : (l.status || 'PRESENT'));
 
-// Robust YYYY-MM-DD formatter to avoid timezone shift issues (Bug Fix for Holidays)
+// Parse YYYY-MM-DD in local time and format strictly in Asia/Kolkata where needed
+const parseLocalDateInput = (value) => {
+    if (value instanceof Date) return new Date(value.getTime());
+    if (typeof value === 'string') {
+        const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    }
+    return new Date(value);
+};
+
+// Robust YYYY-MM-DD formatter in Asia/Kolkata to avoid UTC timezone shift issues
 const formatYMD = (d) => {
     if (!d) return null;
+    if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
     const date = new Date(d);
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+};
+
+const sanitizeCell = (val) => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'number') return val;
+    const s = String(val);
+    return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
 };
 
 export const exportToExcel = async ({
@@ -32,8 +48,8 @@ export const exportToExcel = async ({
 
         let startDate, endDate;
         if (range === 'custom' && customDates.start && customDates.end) {
-            startDate = new Date(customDates.start);
-            endDate = new Date(customDates.end);
+            startDate = parseLocalDateInput(customDates.start);
+            endDate = parseLocalDateInput(customDates.end);
         } else if (range === 'today') {
             startDate = endDate = new Date();
         } else if (range === 'all') {
@@ -111,7 +127,7 @@ export const exportToExcel = async ({
 
             const targetEmployees = selectedUser
                 ? employees.filter(e => String(e.id) === String(selectedUser))
-                : employees.filter(e => e.role !== 'ADMIN');
+                : employees.filter(e => e.role !== 'ADMIN' && e.isActive !== false);
 
             targetEmployees.forEach(emp => {
                 const ex = logs.find(l => {
@@ -163,13 +179,13 @@ export const exportToExcel = async ({
             return {
                 Date: lDate.toLocaleDateString('en-GB'),
                 Day: dayName,
-                Name: l.user?.name || "N/A",
-                In: l.checkIn ? new Date(l.checkIn).toLocaleTimeString() : '---',
-                Out: l.checkOut && !l.isAutoCheckout ? new Date(l.checkOut).toLocaleTimeString() : '---',
-                Status: statusText,
+                Name: sanitizeCell(l.user?.name || "N/A"),
+                In: l.checkIn ? new Date(l.checkIn).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }) : '---',
+                Out: l.checkOut && !l.isAutoCheckout ? new Date(l.checkOut).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }) : '---',
+                Status: sanitizeCell(statusText),
                 Duration: l.checkIn && l.checkOut && !l.isAutoCheckout ? ((new Date(l.checkOut) - new Date(l.checkIn)) / 3600000).toFixed(2) + ' hrs' : '--',
-                Location: resolveLoc(l, offices),
-                Notes: l.isVirtual ? (statusText === 'ABSENT' ? 'Absent / No Check-In' : statusText) : (l.isAutoCheckout ? 'Auto checked out' : (l.notes || ''))
+                Location: sanitizeCell(resolveLoc(l, offices)),
+                Notes: sanitizeCell(l.isVirtual ? (statusText === 'ABSENT' ? 'Absent / No Check-In' : statusText) : (l.isAutoCheckout ? 'Auto checked out' : (l.notes || '')))
             }
         });
 
@@ -184,7 +200,7 @@ export const exportToExcel = async ({
 
         const summaryData = [
             { Metric: "REPORT ANALYTICS SUMMARY", Value: "" },
-            { Metric: "Employee", Value: currentEmployee?.name || "ALL" },
+            { Metric: "Employee", Value: sanitizeCell(currentEmployee?.name || "ALL") },
             { Metric: "Date Range", Value: `${startDate.toLocaleDateString('en-GB')} - ${endDate.toLocaleDateString('en-GB')}` },
             { Metric: "", Value: "" },
             { Metric: "Total Presence", Value: s_present },
@@ -337,7 +353,7 @@ export const exportToPDF = async ({
 
             const targetEmployees = selectedUser
                 ? employees.filter(e => String(e.id) === String(selectedUser))
-                : employees.filter(e => e.role !== 'ADMIN');
+                : employees.filter(e => e.role !== 'ADMIN' && e.isActive !== false);
 
             targetEmployees.forEach(emp => {
                 const ex = logs.find(l => {

@@ -32,10 +32,12 @@ const resetPasswordOtpSchema = z.object({
   newPassword: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
+const safeHttpUrl = z.string().url().refine((u) => /^https?:\/\//i.test(u), 'URL must use http or https protocol');
+
 const checkInSchema = z.object({
   location: coordString,
   accuracy: z.number().min(0).max(5000).optional(),
-  photoUrl: z.string().url().optional(),
+  photoUrl: safeHttpUrl.optional(),
   offlineTimestamp: z.string().datetime().optional(),
 });
 
